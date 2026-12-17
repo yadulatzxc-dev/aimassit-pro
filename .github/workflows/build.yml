@@ -17,41 +17,11 @@ jobs:
       - name: Show structure
         run: find project -maxdepth 4 -type f | sort
 
-      - name: Find or create Gradle root
+      - name: Find Gradle root
         id: gradle_root
-        shell: bash
         run: |
-          set -e
-          FILE=$(find project -name "settings.gradle.kts" -o -name "settings.gradle" | head -n 1)
-          if [ -z "$FILE" ]; then
-            echo "settings.gradle.kts not found, creating at project root"
-            ROOT="project"
-            cat > project/settings.gradle.kts << 'EOF'
-          pluginManagement {
-              repositories { google(); mavenCentral(); gradlePluginPortal() }
-          }
-          dependencyResolutionManagement {
-              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
-              repositories { google(); mavenCentral() }
-          }
-          rootProject.name = "aimassist-pro"
-          include(":app")
-          EOF
-          else
-            ROOT=$(dirname "$FILE")
-          fi
+          ROOT=$(find project -name "settings.gradle.kts" -o -name "settings.gradle" | head -n 1 | xargs -r dirname)
           echo "root=$ROOT" >> $GITHUB_OUTPUT
-
-      - name: Prepare gradle.properties
-        working-directory: ${{ steps.gradle_root.outputs.root }}
-        run: |
-          cat > gradle.properties << 'EOF'
-          org.gradle.jvmargs=-Xmx2048m
-          android.useAndroidX=true
-          kotlin.code.style=official
-          android.nonTransitiveRClass=true
-          android.suppressUnsupportedCompileSdk=34
-          EOF
 
       - name: Fix packagingOptions for AGP 7
         working-directory: ${{ steps.gradle_root.outputs.root }}
@@ -79,7 +49,7 @@ jobs:
 
       - name: Build Debug APK
         working-directory: ${{ steps.gradle_root.outputs.root }}
-        run: gradle assembleDebug --no-daemon
+        run: gradle :app:assembleDebug --no-daemon
 
       - uses: actions/upload-artifact@v5
         with:
