@@ -440,12 +440,10 @@ jobs:
                   fun fromFile(file: File, useGpu: Boolean): TfliteYoloDetector {
                       val opts = Interpreter.Options().apply {
                           numThreads = Runtime.getRuntime().availableProcessors()
-                          if (useGpu) {
-                              val compat = CompatibilityList()
-                              if (compat.isDelegateSupportedOnThisDevice)
-                                  addDelegate(GpuDelegate(compat.bestOptionsForThisDevice))
-                          }
-                      }
+                          if (useGpu && CompatibilityList().isDelegateSupportedOnThisDevice) {
+                           addDelegate(GpuDelegate())
+              }       
+                       }
                       val interp = Interpreter(file, opts)
                       val inTensor = interp.getInputTensor(0)
                       return TfliteYoloDetector(
