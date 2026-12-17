@@ -17,15 +17,48 @@ jobs:
       - name: Show structure
         run: find project -maxdepth 4 -type f | sort
 
-      - name: Find Gradle root
+      - name: Find or create Gradle root
         id: gradle_root
+        shell: bash
         run: |
-          ROOT=$(find project -name "settings.gradle.kts" -o -name "settings.gradle" | head -n 1 | xargs dirname)
+          set -e
+          FILE=$(find project -name "settings.gradle.kts" -o -name "settings.gradle" | head -n 1)
+          if [ -z "$FILE" ]; then
+            echo "settings.gradle.kts not found, creating at project root"
+            ROOT="project"
+            cat > project/settings.gradle.kts << 'EOF'
+          pluginManagement {
+              repositories { google(); mavenCentral(); gradlePluginPortal() }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories { google(); mavenCentral() }
+          }
+          rootProject.name = "aimassist-pro"
+          include(":app")
+          EOF
+          else
+            ROOT=$(dirname "$FILE")
+          fi
           echo "root=$ROOT" >> $GITHUB_OUTPUT
+
+      - name: Prepare gradle.properties
+        working-directory: ${{ steps.gradle_root.outputs.root }}
+        run: |
+          cat > gradle.properties << 'EOF'
+          org.gradle.jvmargs=-Xmx2048m
+          android.useAndroidX=true
+          kotlin.code.style=official
+          android.nonTransitiveRClass=true
+          android.suppressUnsupportedCompileSdk=34
+          EOF
 
       - name: Fix packagingOptions for AGP 7
         working-directory: ${{ steps.gradle_root.outputs.root }}
-        run: sed -i 's/packaging { resources.excludes/packagingOptions { resources.excludes/' app/build.gradle.kts || true
+        run: |
+          if [ -f app/build.gradle.kts ]; then
+            sed -i 's/packaging { resources.excludes/packagingOptions { resources.excludes/' app/build.gradle.kts || true
+          fi
 
       - uses: actions/setup-java@v5
         with:
