@@ -69,8 +69,8 @@ jobs:
                   applicationId = "com.aimpulse"
                   minSdk = 30
                   targetSdk = 34
-                  versionCode = 2
-                  versionName = "2.0"
+                  versionCode = 3
+                  versionName = "3.0"
               }
 
               buildTypes {
@@ -1188,13 +1188,14 @@ jobs:
           import android.graphics.Paint
           import android.graphics.PixelFormat
           import android.graphics.PorterDuff
+          import android.graphics.SurfaceTexture
           import android.os.Build
           import android.os.Handler
           import android.os.IBinder
           import android.os.Looper
           import android.view.Gravity
-          import android.view.SurfaceHolder
-          import android.view.SurfaceView
+          import android.view.Surface
+          import android.view.TextureView
           import android.view.WindowManager
           import com.aimpulse.aim.AimController
           import com.aimpulse.aim.FrameScheduler
@@ -1225,8 +1226,8 @@ jobs:
               }
 
               private lateinit var windowManager: WindowManager
-              private var surfaceView: SurfaceView? = null
-              private var surfaceHolder: SurfaceHolder? = null
+              private var textureView: TextureView? = null
+              private var surface: Surface? = null
 
               private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
               private val detectorScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -1336,7 +1337,10 @@ jobs:
               }
 
               private fun setupOverlay() {
-                  val view = SurfaceView(this)
+                  val view = TextureView(this).apply {
+                      isOpaque = false
+                      setBackgroundColor(Color.TRANSPARENT)
+                  }
                   val params = WindowManager.LayoutParams(
                       WindowManager.LayoutParams.MATCH_PARENT,
                       WindowManager.LayoutParams.MATCH_PARENT,
@@ -1347,14 +1351,23 @@ jobs:
                       PixelFormat.TRANSLUCENT
                   )
                   params.gravity = Gravity.TOP or Gravity.START
-                  view.holder.addCallback(object : SurfaceHolder.Callback {
-                      override fun surfaceCreated(h: SurfaceHolder) { surfaceHolder = h }
-                      override fun surfaceChanged(h: SurfaceHolder, f: Int, w: Int, ht: Int) { surfaceHolder = h }
-                      override fun surfaceDestroyed(h: SurfaceHolder) { surfaceHolder = null }
-                  })
+
+                  view.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                      override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
+                          surface = Surface(st)
+                      }
+                      override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, width: Int, height: Int) {}
+                      override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                          surface?.release()
+                          surface = null
+                          return true
+                      }
+                      override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
+                  }
+
                   try {
                       windowManager.addView(view, params)
-                      surfaceView = view
+                      textureView = view
                   } catch (_: Throwable) {
                       stopSelf()
                   }
@@ -1449,8 +1462,9 @@ jobs:
               }
 
               private fun drawFrame() {
-                  val holder = surfaceHolder ?: return
-                  val canvas: Canvas = try { holder.lockCanvas() } catch (_: Throwable) { return } ?: return
+                  val sfc = surface ?: return
+                  if (!sfc.isValid) return
+                  val canvas: Canvas = try { sfc.lockCanvas(null) } catch (_: Throwable) { return } ?: return
                   try {
                       canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
                       val s = currentSettings
@@ -1486,7 +1500,7 @@ jobs:
                       val telemetry = "FPS:$fpsValue  Inf:${scheduler.lastDurationMs()}ms  T:${tracks.size}  Lock:${if (lockedId >= 0) lockedId else "-"}"
                       canvas.drawText(telemetry, 24f, 48f, telemetryPaint)
                   } finally {
-                      try { holder.unlockCanvasAndPost(canvas) } catch (_: Throwable) {}
+                      try { sfc.unlockCanvasAndPost(canvas) } catch (_: Throwable) {}
                   }
               }
 
@@ -1537,8 +1551,10 @@ jobs:
                   CaptureService.frameCallback = null
                   detector?.close()
                   detector = null
-                  try { surfaceView?.let { windowManager.removeView(it) } } catch (_: Throwable) {}
-                  surfaceView = null
+                  surface?.release()
+                  surface = null
+                  try { textureView?.let { windowManager.removeView(it) } } catch (_: Throwable) {}
+                  textureView = null
                   scope.cancel()
                   detectorScope.cancel()
                   super.onDestroy()
@@ -1549,7 +1565,13 @@ jobs:
           cat > app/src/main/java/com/aimpulse/ui/SettingsScreen.kt << 'EOF'
           package com.aimpulse.ui
 
+          import androidx.compose.animation.AnimatedVisibility
+          import androidx.compose.animation.core.tween
+          import androidx.compose.animation.fadeIn
+          import androidx.compose.animation.slideInVertically
+          import androidx.compose.foundation.background
           import androidx.compose.foundation.layout.Arrangement
+          import androidx.compose.foundation.layout.Box
           import androidx.compose.foundation.layout.Column
           import androidx.compose.foundation.layout.Row
           import androidx.compose.foundation.layout.Spacer
@@ -1557,21 +1579,54 @@ jobs:
           import androidx.compose.foundation.layout.fillMaxWidth
           import androidx.compose.foundation.layout.height
           import androidx.compose.foundation.layout.padding
+          import androidx.compose.foundation.layout.size
+          import androidx.compose.foundation.layout.width
           import androidx.compose.foundation.rememberScrollState
+          import androidx.compose.foundation.shape.CircleShape
+          import androidx.compose.foundation.shape.RoundedCornerShape
           import androidx.compose.foundation.verticalScroll
+          import androidx.compose.material.icons.Icons
+          import androidx.compose.material.icons.filled.CheckCircle
+          import androidx.compose.material.icons.filled.PlayArrow
+          import androidx.compose.material.icons.filled.Stop
+          import androidx.compose.material.icons.filled.Warning
           import androidx.compose.material3.Button
+          import androidx.compose.material3.ButtonDefaults
           import androidx.compose.material3.Card
+          import androidx.compose.material3.CardDefaults
+          import androidx.compose.material3.Icon
           import androidx.compose.material3.MaterialTheme
           import androidx.compose.material3.OutlinedButton
           import androidx.compose.material3.Slider
+          import androidx.compose.material3.SliderDefaults
           import androidx.compose.material3.Switch
+          import androidx.compose.material3.SwitchDefaults
           import androidx.compose.material3.Text
           import androidx.compose.runtime.Composable
+          import androidx.compose.runtime.LaunchedEffect
+          import androidx.compose.runtime.getValue
+          import androidx.compose.runtime.mutableStateOf
+          import androidx.compose.runtime.remember
+          import androidx.compose.runtime.setValue
           import androidx.compose.ui.Alignment
           import androidx.compose.ui.Modifier
+          import androidx.compose.ui.draw.clip
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.text.font.FontWeight
+          import androidx.compose.ui.text.style.TextOverflow
           import androidx.compose.ui.unit.dp
+          import androidx.compose.ui.unit.sp
           import com.aimpulse.data.Preset
           import com.aimpulse.data.Settings
+
+          private val BgColor = Color(0xFF0F1115)
+          private val SurfaceColor = Color(0xFF1A1D24)
+          private val AccentColor = Color(0xFF00E5FF)
+          private val AccentDim = Color(0xFF00B8D4)
+          private val TextPrimary = Color(0xFFF1F5F9)
+          private val TextSecondary = Color(0xFF94A3B8)
+          private val GreenOk = Color(0xFF4ADE80)
+          private val RedWarn = Color(0xFFF87171)
 
           @Composable
           fun SettingsScreen(
@@ -1587,167 +1642,300 @@ jobs:
               onOpenAccessibility: () -> Unit,
               onOpenOverlayPermission: () -> Unit
           ) {
+              var visible by remember { mutableStateOf(false) }
+              LaunchedEffect(Unit) { visible = true }
+
               Column(
                   modifier = Modifier
                       .fillMaxSize()
+                      .background(BgColor)
                       .verticalScroll(rememberScrollState())
                       .padding(16.dp),
-                  verticalArrangement = Arrangement.spacedBy(12.dp)
+                  verticalArrangement = Arrangement.spacedBy(14.dp)
               ) {
-                  Text(text = "AimPulse Pro", style = MaterialTheme.typography.headlineMedium)
-
-                  Card(modifier = Modifier.fillMaxWidth()) {
-                      Column(
-                          modifier = Modifier.padding(16.dp),
-                          verticalArrangement = Arrangement.spacedBy(8.dp)
+                  Row(
+                      modifier = Modifier.fillMaxWidth(),
+                      verticalAlignment = Alignment.CenterVertically
+                  ) {
+                      Box(
+                          modifier = Modifier
+                              .size(42.dp)
+                              .clip(CircleShape)
+                              .background(AccentColor.copy(alpha = 0.15f)),
+                          contentAlignment = Alignment.Center
                       ) {
-                          Text("Пресеты", style = MaterialTheme.typography.titleMedium)
-                          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                              Preset.entries.take(2).forEach { p ->
-                                  OutlinedButton(onClick = { onSettingsChange { p.apply(it) } }) {
-                                      Text(p.title)
-                                  }
-                              }
-                          }
-                          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                              Preset.entries.drop(2).forEach { p ->
-                                  OutlinedButton(onClick = { onSettingsChange { p.apply(it) } }) {
-                                      Text(p.title)
-                                  }
-                              }
-                          }
+                          Text("AP", color = AccentColor, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                       }
-                  }
-
-                  Card(modifier = Modifier.fillMaxWidth()) {
-                      Column(
-                          modifier = Modifier.padding(16.dp),
-                          verticalArrangement = Arrangement.spacedBy(8.dp)
-                      ) {
-                          Text("Запуск", style = MaterialTheme.typography.titleMedium)
-                          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                              Button(onClick = onStartCapture) { Text("1. Захват") }
-                              OutlinedButton(onClick = onStopCapture) { Text("Стоп") }
-                          }
-                          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                              Button(onClick = onStartOverlay) { Text("2. Логика") }
-                              OutlinedButton(onClick = onPickModel) { Text("3. Модель") }
-                          }
+                      Spacer(Modifier.width(12.dp))
+                      Column {
                           Text(
-                              text = if (modelExists) "Модель: выбрана" else "Модель: не выбрана",
+                              "AimPulse Pro",
+                              color = TextPrimary,
+                              style = MaterialTheme.typography.headlineSmall,
+                              fontWeight = FontWeight.Bold
+                          )
+                          Text(
+                              "Локальный ИИ-ассистент",
+                              color = TextSecondary,
                               style = MaterialTheme.typography.bodySmall
                           )
-                          ToggleRow("Включить ассист", settings.enabled) { v ->
-                              onSettingsChange { it.copy(enabled = v) }
-                          }
-                          ToggleRow("Визуальный режим (без воздействия)", settings.visualOnly) { v ->
-                              onSettingsChange { it.copy(visualOnly = v) }
-                          }
                       }
                   }
 
-                  Card(modifier = Modifier.fillMaxWidth()) {
-                      Column(
-                          modifier = Modifier.padding(16.dp),
-                          verticalArrangement = Arrangement.spacedBy(4.dp)
-                      ) {
-                          Text("Наведение", style = MaterialTheme.typography.titleMedium)
-                          ToggleRow("Целиться в голову", settings.aimAtHead) { v ->
-                              onSettingsChange { it.copy(aimAtHead = v) }
-                          }
-                          ToggleRow("Предсказание движения", settings.prediction) { v ->
-                              onSettingsChange { it.copy(prediction = v) }
-                          }
-                          SliderRow("Сила наведения", settings.strength, 0.05f..1f) { v ->
-                              onSettingsChange { it.copy(strength = v) }
-                          }
-                          SliderRow("Сила предсказания", settings.predictionStrength, 0f..1f) { v ->
-                              onSettingsChange { it.copy(predictionStrength = v) }
-                          }
-                          IntSliderRow("Радиус захвата (px)", settings.reachPx, 100..900, 10) { v ->
-                              onSettingsChange { it.copy(reachPx = v) }
-                          }
-                          IntSliderRow("Мёртвая зона (px)", settings.deadZonePx, 0..40, 1) { v ->
-                              onSettingsChange { it.copy(deadZonePx = v) }
-                          }
-                          IntSliderRow("Макс. скорость (px/такт)", settings.maxSpeedPx, 5..100, 1) { v ->
-                              onSettingsChange { it.copy(maxSpeedPx = v) }
-                          }
-                      }
-                  }
-
-                  Card(modifier = Modifier.fillMaxWidth()) {
-                      Column(
-                          modifier = Modifier.padding(16.dp),
-                          verticalArrangement = Arrangement.spacedBy(4.dp)
-                      ) {
-                          Text("Детектор", style = MaterialTheme.typography.titleMedium)
-                          SliderRow("Порог уверенности", settings.confidence, 0.1f..0.9f) { v ->
-                              onSettingsChange { it.copy(confidence = v) }
-                          }
-                          IntSliderRow("Размер зоны детекции (px)", settings.detectionSizePx, 60..500, 10) { v ->
-                              onSettingsChange { it.copy(detectionSizePx = v) }
-                          }
-                          ToggleRow("Использовать GPU", settings.useGpu) { v ->
-                              onSettingsChange { it.copy(useGpu = v) }
-                          }
-                      }
-                  }
-
-                  Card(modifier = Modifier.fillMaxWidth()) {
-                      Column(
-                          modifier = Modifier.padding(16.dp),
-                          verticalArrangement = Arrangement.spacedBy(4.dp)
-                      ) {
-                          Text("ESP и Триггер", style = MaterialTheme.typography.titleMedium)
-                          ToggleRow("Рамки целей", settings.showBoxes) { v ->
-                              onSettingsChange { it.copy(showBoxes = v) }
-                          }
-                          ToggleRow("Перекрестие", settings.showCrosshair) { v ->
-                              onSettingsChange { it.copy(showCrosshair = v) }
-                          }
-                          ToggleRow("Авто-триггер", settings.triggerEnabled) { v ->
-                              onSettingsChange { it.copy(triggerEnabled = v) }
-                          }
-                          IntSliderRow("Порог триггера (px)", settings.triggerThreshold, 4..40, 1) { v ->
-                              onSettingsChange { it.copy(triggerThreshold = v) }
-                          }
-                          IntSliderRow("Задержка выстрела (мс)", settings.fireDelay, 30..500, 5) { v ->
-                              onSettingsChange { it.copy(fireDelay = v) }
-                          }
-                      }
-                  }
-
-                  Card(modifier = Modifier.fillMaxWidth()) {
-                      Column(
-                          modifier = Modifier.padding(16.dp),
-                          verticalArrangement = Arrangement.spacedBy(8.dp)
-                      ) {
-                          Text("Разрешения", style = MaterialTheme.typography.titleMedium)
-                          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                              Button(onClick = onOpenAccessibility, enabled = !accessibilityReady) {
-                                  Text(if (accessibilityReady) "Спец. возможности ✓" else "Спец. возможности")
+                  AnimatedVisibility(
+                      visible = visible,
+                      enter = fadeIn(tween(350)) + slideInVertically(tween(350)) { it / 8 }
+                  ) {
+                      Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                          SectionCard("Пресеты") {
+                              Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                  Preset.entries.take(2).forEach { p ->
+                                      PresetChip(p.title, Modifier.weight(1f)) {
+                                          onSettingsChange { p.apply(it) }
+                                      }
+                                  }
+                              }
+                              Spacer(Modifier.height(8.dp))
+                              Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                  Preset.entries.drop(2).forEach { p ->
+                                      PresetChip(p.title, Modifier.weight(1f)) {
+                                          onSettingsChange { p.apply(it) }
+                                      }
+                                  }
                               }
                           }
-                          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                              Button(onClick = onOpenOverlayPermission, enabled = !overlayPermissionReady) {
-                                  Text(if (overlayPermissionReady) "Поверх окон ✓" else "Поверх окон")
+
+                          SectionCard("Запуск") {
+                              Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                  ActionButton(
+                                      text = "1. Захват",
+                                      icon = Icons.Default.PlayArrow,
+                                      accent = true,
+                                      modifier = Modifier.weight(1f),
+                                      onClick = onStartCapture
+                                  )
+                                  OutlinedButton(
+                                      onClick = onStopCapture,
+                                      modifier = Modifier.weight(1f),
+                                      shape = RoundedCornerShape(12.dp),
+                                      border = androidx.compose.foundation.BorderStroke(1.dp, TextSecondary.copy(alpha = 0.4f))
+                                  ) {
+                                      Icon(Icons.Default.Stop, contentDescription = null, tint = RedWarn)
+                                      Spacer(Modifier.width(6.dp))
+                                      Text("Стоп", color = TextPrimary)
+                                  }
+                              }
+                              Spacer(Modifier.height(8.dp))
+                              Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                  ActionButton(
+                                      text = "2. Логика",
+                                      icon = Icons.Default.CheckCircle,
+                                      accent = false,
+                                      modifier = Modifier.weight(1f),
+                                      onClick = onStartOverlay
+                                  )
+                                  OutlinedButton(
+                                      onClick = onPickModel,
+                                      modifier = Modifier.weight(1f),
+                                      shape = RoundedCornerShape(12.dp),
+                                      border = androidx.compose.foundation.BorderStroke(1.dp, TextSecondary.copy(alpha = 0.4f))
+                                  ) {
+                                      Text("3. Модель", color = TextPrimary)
+                                  }
+                              }
+                              Spacer(Modifier.height(10.dp))
+                              StatusPill(
+                                  text = if (modelExists) "Модель: выбрана" else "Модель: не выбрана",
+                                  ok = modelExists
+                              )
+                              Spacer(Modifier.height(8.dp))
+                              ToggleRow("Включить ассист", settings.enabled) { v ->
+                                  onSettingsChange { it.copy(enabled = v) }
+                              }
+                              ToggleRow("Визуальный режим", settings.visualOnly) { v ->
+                                  onSettingsChange { it.copy(visualOnly = v) }
                               }
                           }
+
+                          SectionCard("Наведение") {
+                              ToggleRow("Целиться в голову", settings.aimAtHead) { v ->
+                                  onSettingsChange { it.copy(aimAtHead = v) }
+                              }
+                              ToggleRow("Предсказание движения", settings.prediction) { v ->
+                                  onSettingsChange { it.copy(prediction = v) }
+                              }
+                              SliderRow("Сила наведения", settings.strength, 0.05f..1f) { v ->
+                                  onSettingsChange { it.copy(strength = v) }
+                              }
+                              SliderRow("Сила предсказания", settings.predictionStrength, 0f..1f) { v ->
+                                  onSettingsChange { it.copy(predictionStrength = v) }
+                              }
+                              IntSliderRow("Радиус захвата (px)", settings.reachPx, 100..900, 10) { v ->
+                                  onSettingsChange { it.copy(reachPx = v) }
+                              }
+                              IntSliderRow("Мёртвая зона (px)", settings.deadZonePx, 0..40, 1) { v ->
+                                  onSettingsChange { it.copy(deadZonePx = v) }
+                              }
+                              IntSliderRow("Макс. скорость (px/такт)", settings.maxSpeedPx, 5..100, 1) { v ->
+                                  onSettingsChange { it.copy(maxSpeedPx = v) }
+                              }
+                          }
+
+                          SectionCard("Детектор") {
+                              SliderRow("Порог уверенности", settings.confidence, 0.1f..0.9f) { v ->
+                                  onSettingsChange { it.copy(confidence = v) }
+                              }
+                              IntSliderRow("Размер зоны детекции (px)", settings.detectionSizePx, 60..500, 10) { v ->
+                                  onSettingsChange { it.copy(detectionSizePx = v) }
+                              }
+                              ToggleRow("Использовать GPU", settings.useGpu) { v ->
+                                  onSettingsChange { it.copy(useGpu = v) }
+                              }
+                          }
+
+                          SectionCard("ESP и Триггер") {
+                              ToggleRow("Рамки целей", settings.showBoxes) { v ->
+                                  onSettingsChange { it.copy(showBoxes = v) }
+                              }
+                              ToggleRow("Перекрестие", settings.showCrosshair) { v ->
+                                  onSettingsChange { it.copy(showCrosshair = v) }
+                              }
+                              ToggleRow("Авто-триггер", settings.triggerEnabled) { v ->
+                                  onSettingsChange { it.copy(triggerEnabled = v) }
+                              }
+                              IntSliderRow("Порог триггера (px)", settings.triggerThreshold, 4..40, 1) { v ->
+                                  onSettingsChange { it.copy(triggerThreshold = v) }
+                              }
+                              IntSliderRow("Задержка выстрела (мс)", settings.fireDelay, 30..500, 5) { v ->
+                                  onSettingsChange { it.copy(fireDelay = v) }
+                              }
+                          }
+
+                          SectionCard("Разрешения") {
+                              PermissionPill(
+                                  text = "Спец. возможности",
+                                  ready = accessibilityReady,
+                                  onClick = onOpenAccessibility
+                              )
+                              Spacer(Modifier.height(8.dp))
+                              PermissionPill(
+                                  text = "Поверх других приложений",
+                                  ready = overlayPermissionReady,
+                                  onClick = onOpenOverlayPermission
+                              )
+                          }
+
+                          Text(
+                              text = "Инструкция: 1) Включите «Специальные возможности». " +
+                                      "2) Разрешите «Поверх других приложений». " +
+                                      "3) Выберите .tflite модель (YOLOv8/YOLOv5). " +
+                                      "4) «1. Захват» → разрешите запись экрана. " +
+                                      "5) «2. Логика» → тумблер «Включить ассист». " +
+                                      "В левом верхнем углу — телеметрия. Жёлтая рамка = цель захвачена.",
+                              color = TextSecondary,
+                              style = MaterialTheme.typography.bodySmall,
+                              lineHeight = 18.sp
+                          )
+                          Spacer(Modifier.height(24.dp))
                       }
                   }
+              }
+          }
 
-                  Text(
-                      text = "Инструкция: 1) Включите «Специальные возможности» для AimPulse Pro. " +
-                              "2) Разрешите «Поверх других приложений». " +
-                              "3) Выберите .tflite модель (YOLOv8 или YOLOv5). " +
-                              "4) Нажмите «1. Захват» — дайте разрешение на запись экрана. " +
-                              "5) Нажмите «2. Логика» — включите тумблер «Включить ассист». " +
-                              "Откройте игру. В левом верхнем углу — телеметрия FPS/Inference/Tracks/Lock. " +
-                              "Жёлтая рамка = захваченная цель. Ассист работает локально, без сети и root.",
-                      style = MaterialTheme.typography.bodySmall
+          @Composable
+          private fun SectionCard(title: String, content: @Composable () -> Unit) {
+              Card(
+                  modifier = Modifier.fillMaxWidth(),
+                  shape = RoundedCornerShape(16.dp),
+                  colors = CardDefaults.cardColors(containerColor = SurfaceColor)
+              ) {
+                  Column(modifier = Modifier.padding(16.dp)) {
+                      Text(
+                          text = title,
+                          color = AccentColor,
+                          style = MaterialTheme.typography.titleSmall,
+                          fontWeight = FontWeight.SemiBold
+                      )
+                      Spacer(Modifier.height(10.dp))
+                      content()
+                  }
+              }
+          }
+
+          @Composable
+          private fun PresetChip(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+              OutlinedButton(
+                  onClick = onClick,
+                  modifier = modifier,
+                  shape = RoundedCornerShape(12.dp),
+                  border = androidx.compose.foundation.BorderStroke(1.dp, AccentColor.copy(alpha = 0.4f)),
+                  colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary)
+              ) {
+                  Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp)
+              }
+          }
+
+          @Composable
+          private fun ActionButton(
+              text: String,
+              icon: androidx.compose.ui.graphics.vector.ImageVector,
+              accent: Boolean,
+              modifier: Modifier = Modifier,
+              onClick: () -> Unit
+          ) {
+              Button(
+                  onClick = onClick,
+                  modifier = modifier,
+                  shape = RoundedCornerShape(12.dp),
+                  colors = ButtonDefaults.buttonColors(
+                      containerColor = if (accent) AccentColor else AccentDim,
+                      contentColor = Color.Black
                   )
-                  Spacer(Modifier.height(24.dp))
+              ) {
+                  Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
+                  Spacer(Modifier.width(6.dp))
+                  Text(text, fontWeight = FontWeight.Medium)
+              }
+          }
+
+          @Composable
+          private fun StatusPill(text: String, ok: Boolean) {
+              val color = if (ok) GreenOk else RedWarn
+              Row(
+                  modifier = Modifier
+                      .clip(RoundedCornerShape(20.dp))
+                      .background(color.copy(alpha = 0.12f))
+                      .padding(horizontal = 12.dp, vertical = 6.dp),
+                  verticalAlignment = Alignment.CenterVertically
+              ) {
+                  Icon(
+                      if (ok) Icons.Default.CheckCircle else Icons.Default.Warning,
+                      contentDescription = null,
+                      tint = color,
+                      modifier = Modifier.size(16.dp)
+                  )
+                  Spacer(Modifier.width(6.dp))
+                  Text(text, color = color, fontSize = 12.sp)
+              }
+          }
+
+          @Composable
+          private fun PermissionPill(text: String, ready: Boolean, onClick: () -> Unit) {
+              val color = if (ready) GreenOk else RedWarn
+              OutlinedButton(
+                  onClick = onClick,
+                  modifier = Modifier.fillMaxWidth(),
+                  shape = RoundedCornerShape(12.dp),
+                  border = androidx.compose.foundation.BorderStroke(1.dp, color.copy(alpha = 0.5f)),
+                  colors = ButtonDefaults.outlinedButtonColors(contentColor = color)
+              ) {
+                  Icon(
+                      if (ready) Icons.Default.CheckCircle else Icons.Default.Warning,
+                      contentDescription = null,
+                      modifier = Modifier.size(18.dp)
+                  )
+                  Spacer(Modifier.width(8.dp))
+                  Text(text, fontWeight = FontWeight.Medium)
               }
           }
 
@@ -1758,8 +1946,17 @@ jobs:
                   verticalAlignment = Alignment.CenterVertically,
                   horizontalArrangement = Arrangement.SpaceBetween
               ) {
-                  Text(label, modifier = Modifier.weight(1f))
-                  Switch(checked = checked, onCheckedChange = onChange)
+                  Text(label, color = TextPrimary, modifier = Modifier.weight(1f))
+                  Switch(
+                      checked = checked,
+                      onCheckedChange = onChange,
+                      colors = SwitchDefaults.colors(
+                          checkedThumbColor = Color.Black,
+                          checkedTrackColor = AccentColor,
+                          uncheckedThumbColor = TextSecondary,
+                          uncheckedTrackColor = SurfaceColor
+                      )
+                  )
               }
           }
 
@@ -1770,10 +1967,19 @@ jobs:
                       modifier = Modifier.fillMaxWidth(),
                       horizontalArrangement = Arrangement.SpaceBetween
                   ) {
-                      Text(label)
-                      Text("%.2f".format(value))
+                      Text(label, color = TextPrimary)
+                      Text("%.2f".format(value), color = AccentColor, fontSize = 13.sp)
                   }
-                  Slider(value = value, onValueChange = onChange, valueRange = range)
+                  Slider(
+                      value = value,
+                      onValueChange = onChange,
+                      valueRange = range,
+                      colors = SliderDefaults.colors(
+                          thumbColor = AccentColor,
+                          activeTrackColor = AccentColor,
+                          inactiveTrackColor = TextSecondary.copy(alpha = 0.3f)
+                      )
+                  )
               }
           }
 
@@ -1784,14 +1990,19 @@ jobs:
                       modifier = Modifier.fillMaxWidth(),
                       horizontalArrangement = Arrangement.SpaceBetween
                   ) {
-                      Text(label)
-                      Text(value.toString())
+                      Text(label, color = TextPrimary)
+                      Text(value.toString(), color = AccentColor, fontSize = 13.sp)
                   }
                   Slider(
                       value = value.toFloat(),
                       onValueChange = { onChange(it.toInt()) },
                       valueRange = range.first.toFloat()..range.last.toFloat(),
-                      steps = ((range.last - range.first) / step - 1).coerceAtLeast(0)
+                      steps = ((range.last - range.first) / step - 1).coerceAtLeast(0),
+                      colors = SliderDefaults.colors(
+                          thumbColor = AccentColor,
+                          activeTrackColor = AccentColor,
+                          inactiveTrackColor = TextSecondary.copy(alpha = 0.3f)
+                      )
                   )
               }
           }
@@ -1808,11 +2019,13 @@ jobs:
           import androidx.activity.compose.setContent
           import androidx.activity.result.contract.ActivityResultContracts
           import androidx.compose.material3.MaterialTheme
+          import androidx.compose.material3.darkColorScheme
           import androidx.compose.runtime.collectAsState
           import androidx.compose.runtime.getValue
           import androidx.compose.runtime.mutableStateOf
           import androidx.compose.runtime.remember
           import androidx.compose.runtime.setValue
+          import androidx.compose.ui.graphics.Color
           import androidx.lifecycle.lifecycleScope
           import com.aimpulse.data.Settings
           import com.aimpulse.data.SettingsRepository
@@ -1822,6 +2035,23 @@ jobs:
           import com.aimpulse.ui.SettingsScreen
           import kotlinx.coroutines.launch
           import java.io.File
+
+          private val AimPulseDarkColors = darkColorScheme(
+              primary = Color(0xFF00E5FF),
+              onPrimary = Color.Black,
+              primaryContainer = Color(0xFF00B8D4),
+              onPrimaryContainer = Color.Black,
+              secondary = Color(0xFF7C4DFF),
+              onSecondary = Color.White,
+              background = Color(0xFF0F1115),
+              onBackground = Color(0xFFF1F5F9),
+              surface = Color(0xFF1A1D24),
+              onSurface = Color(0xFFF1F5F9),
+              surfaceVariant = Color(0xFF252A33),
+              onSurfaceVariant = Color(0xFF94A3B8),
+              error = Color(0xFFF87171),
+              onError = Color.Black
+          )
 
           class MainActivity : ComponentActivity() {
 
@@ -1853,7 +2083,7 @@ jobs:
                       val accessibilityReady = remember(tick) { TouchService.isReady }
                       val overlayReady = remember(tick) { hasOverlayPermission() }
 
-                      MaterialTheme {
+                      MaterialTheme(colorScheme = AimPulseDarkColors) {
                           SettingsScreen(
                               settings = settings,
                               onSettingsChange = { transform ->
