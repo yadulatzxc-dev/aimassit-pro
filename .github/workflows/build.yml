@@ -69,8 +69,8 @@ jobs:
                   applicationId = "com.aimpulse"
                   minSdk = 30
                   targetSdk = 34
-                  versionCode = 1
-                  versionName = "1.0"
+                  versionCode = 2
+                  versionName = "2.0"
               }
 
               buildTypes {
@@ -363,6 +363,233 @@ jobs:
           }
           EOF
 
+          cat > app/src/main/java/com/aimpulse/data/TargetTracker.kt << 'EOF'
+          package com.aimpulse.data
+
+          import com.aimpulse.detection.AimTarget
+          import kotlin.math.max
+          import kotlin.math.min
+
+          data class TrackedTarget(
+              val id: Int,
+              val x: Float,
+              val y: Float,
+              val width: Float,
+              val height: Float,
+              val confidence: Float,
+              val classId: Int,
+              val vx: Float,
+              val vy: Float,
+              val age: Int
+          )
+
+          class TargetTracker(
+              private val iouThreshold: Float = 0.3f,
+              private val maxMissFrames: Int = 25
+          ) {
+              private class Track(
+                  val id: Int,
+                  var x: Float,
+                  var y: Float,
+                  var width: Float,
+                  var height: Float,
+                  var confidence: Float,
+                  var classId: Int,
+                  var vx: Float,
+                  var vy: Float,
+                  var age: Int,
+                  var missed: Int
+              )
+
+              private var nextId = 1
+              private val tracks = ArrayList<Track>(32)
+              private var lastNs = 0L
+
+              @Synchronized
+              fun update(detections: List<AimTarget>, nowNs: Long): List<TrackedTarget> {
+                  val dt = if (lastNs == 0L) 0f else (nowNs - lastNs) / 1_000_000_000f
+                  lastNs = nowNs
+
+                  val used = BooleanArray(detections.size)
+
+                  for (track in tracks) {
+                      var bestIdx = -1
+                      var bestIou = 0f
+                      for (i in detections.indices) {
+                          if (used[i]) continue
+                          val d = detections[i]
+                          if (d.classId != track.classId) continue
+                          val iou = computeIoU(track, d)
+                          if (iou > bestIou && iou >= iouThreshold) {
+                              bestIou = iou
+                              bestIdx = i
+                          }
+                      }
+                      if (bestIdx >= 0) {
+                          val d = detections[bestIdx]
+                          used[bestIdx] = true
+                          val newCx = d.x + d.width / 2f
+                          val newCy = d.y + d.height / 2f
+                          val oldCx = track.x + track.width / 2f
+                          val oldCy = track.y + track.height / 2f
+                          if (dt > 0.001f) {
+                              val instVx = (newCx - oldCx) / dt
+                              val instVy = (newCy - oldCy) / dt
+                              track.vx = track.vx * 0.7f + instVx * 0.3f
+                              track.vy = track.vy * 0.7f + instVy * 0.3f
+                          }
+                          track.x = d.x
+                          track.y = d.y
+                          track.width = d.width
+                          track.height = d.height
+                          track.confidence = d.confidence
+                          track.age++
+                          track.missed = 0
+                      } else {
+                          track.missed++
+                          track.x += track.vx * dt
+                          track.y += track.vy * dt
+                      }
+                  }
+
+                  for (i in detections.indices) {
+                      if (!used[i]) {
+                          val d = detections[i]
+                          tracks.add(
+                              Track(
+                                  id = nextId++,
+                                  x = d.x, y = d.y,
+                                  width = d.width, height = d.height,
+                                  confidence = d.confidence, classId = d.classId,
+                                  vx = 0f, vy = 0f,
+                                  age = 0, missed = 0
+                              )
+                          )
+                      }
+                  }
+
+                  tracks.removeAll { it.missed > maxMissFrames }
+
+                  return tracks
+                      .filter { it.missed <= 3 }
+                      .map {
+                          TrackedTarget(
+                              id = it.id, x = it.x, y = it.y,
+                              width = it.width, height = it.height,
+                              confidence = it.confidence, classId = it.classId,
+                              vx = it.vx, vy = it.vy, age = it.age
+                          )
+                      }
+              }
+
+              private fun computeIoU(t: Track, d: AimTarget): Float {
+                  val x1 = max(t.x, d.x)
+                  val y1 = max(t.y, d.y)
+                  val x2 = min(t.x + t.width, d.x + d.width)
+                  val y2 = min(t.y + t.height, d.y + d.height)
+                  val interW = max(0f, x2 - x1)
+                  val interH = max(0f, y2 - y1)
+                  val inter = interW * interH
+                  val ua = t.width * t.height + d.width * d.height - inter
+                  return if (ua <= 0f) 0f else inter / ua
+              }
+
+              @Synchronized
+              fun reset() {
+                  tracks.clear()
+                  nextId = 1
+                  lastNs = 0L
+              }
+          }
+          EOF
+
+          cat > app/src/main/java/com/aimpulse/data/TargetLock.kt << 'EOF'
+          package com.aimpulse.data
+
+          import kotlin.math.hypot
+
+          class TargetLock(
+              private val switchPenalty: Float = 0.35f,
+              private val maxMissFrames: Int = 20
+          ) {
+              private var lockedId: Int = -1
+              private var missCount: Int = 0
+
+              fun select(tracks: List<TrackedTarget>, cx: Float, cy: Float, maxDist: Float): TrackedTarget? {
+                  if (tracks.isEmpty()) {
+                      missCount++
+                      if (missCount > maxMissFrames) lockedId = -1
+                      return null
+                  }
+
+                  val valid = tracks.filter { t ->
+                      val tx = t.x + t.width / 2f
+                      val ty = t.y + t.height / 2f
+                      hypot(tx - cx, ty - cy) <= maxDist
+                  }
+                  if (valid.isEmpty()) {
+                      missCount++
+                      if (missCount > maxMissFrames) lockedId = -1
+                      return null
+                  }
+
+                  if (lockedId >= 0) {
+                      val current = valid.firstOrNull { it.id == lockedId }
+                      if (current != null) {
+                          missCount = 0
+                          return current
+                      }
+                  }
+
+                  val best = valid.minByOrNull { t ->
+                      val tx = t.x + t.width / 2f
+                      val ty = t.y + t.height / 2f
+                      val dist = hypot(tx - cx, ty - cy)
+                      if (lockedId >= 0) dist * (1f + switchPenalty) else dist
+                  }
+
+                  if (best != null) {
+                      lockedId = best.id
+                      missCount = 0
+                  }
+                  return best
+              }
+
+              fun unlock() {
+                  lockedId = -1
+                  missCount = 0
+              }
+
+              fun lockedId(): Int = lockedId
+          }
+          EOF
+
+          cat > app/src/main/java/com/aimpulse/aim/FrameScheduler.kt << 'EOF'
+          package com.aimpulse.aim
+
+          class FrameScheduler {
+              @Volatile private var lastInferStartNs = 0L
+              @Volatile private var lastInferDurationMs = 0L
+              @Volatile var targetBudgetMs: Long = 25L
+
+              fun shouldProcess(nowNs: Long): Boolean {
+                  if (lastInferStartNs == 0L) return true
+                  val elapsedMs = (nowNs - lastInferStartNs) / 1_000_000L
+                  return elapsedMs >= targetBudgetMs
+              }
+
+              fun markStart(nowNs: Long) {
+                  lastInferStartNs = nowNs
+              }
+
+              fun markEnd(nowNs: Long) {
+                  lastInferDurationMs = (nowNs - lastInferStartNs) / 1_000_000L
+              }
+
+              fun lastDurationMs(): Long = lastInferDurationMs
+          }
+          EOF
+
           cat > app/src/main/java/com/aimpulse/aim/KalmanFilter1D.kt << 'EOF'
           package com.aimpulse.aim
 
@@ -418,9 +645,9 @@ jobs:
           cat > app/src/main/java/com/aimpulse/aim/AimController.kt << 'EOF'
           package com.aimpulse.aim
 
-          import com.aimpulse.detection.AimTarget
+          import com.aimpulse.data.TrackedTarget
+          import kotlin.math.exp
           import kotlin.math.hypot
-          import kotlin.math.pow
           import kotlin.math.sqrt
 
           data class AimDelta(val dx: Float, val dy: Float)
@@ -437,7 +664,7 @@ jobs:
               }
 
               fun compute(
-                  target: AimTarget,
+                  target: TrackedTarget,
                   crosshairX: Float,
                   crosshairY: Float,
                   nowNs: Long,
@@ -458,12 +685,10 @@ jobs:
                   var px = kx.update(tx, dt)
                   var py = ky.update(ty, dt)
 
-                  if (prediction) {
-                      val vx = kx.velocity()
-                      val vy = ky.velocity()
-                      val lookahead = predictionStrength * 0.15f
-                      px += vx * lookahead
-                      py += vy * lookahead
+                  if (prediction && target.age > 0) {
+                      val lookahead = predictionStrength * 0.12f
+                      px += target.vx * lookahead
+                      py += target.vy * lookahead
                   }
 
                   var dx = px - crosshairX
@@ -477,7 +702,7 @@ jobs:
                   }
 
                   val norm = (dist / reachPx).coerceIn(0f, 1f)
-                  val curve = (1f - norm.pow(0.75f)) * strength + 0.03f
+                  val curve = exp(-3f * norm) * strength + 0.03f
                   dx *= curve
                   dy *= curve
 
@@ -527,8 +752,11 @@ jobs:
               private val interpreter: Interpreter,
               private val inputSize: Int,
               private val isUint8: Boolean,
+              private val isChannelsFirst: Boolean,
               private val channels: Int,
-              private val numAnchors: Int
+              private val numAnchors: Int,
+              private val classStart: Int,
+              private val outputShape: IntArray
           ) {
 
               companion object {
@@ -545,20 +773,109 @@ jobs:
                       val inputTensor = interpreter.getInputTensor(0)
                       val inputSize = inputTensor.shape()[1]
                       val isUint8 = inputTensor.dataType() == DataType.UINT8
-                      val outShape = interpreter.getOutputTensor(0).shape()
-                      val channels = outShape[1]
-                      val numAnchors = outShape[2]
-                      return TfliteYoloDetector(interpreter, inputSize, isUint8, channels, numAnchors)
+                      val shape = interpreter.getOutputTensor(0).shape()
+                      val isChannelsFirst = shape[1] < shape[2]
+                      val channels = if (isChannelsFirst) shape[1] else shape[2]
+                      val numAnchors = if (isChannelsFirst) shape[2] else shape[1]
+                      val classStart = if (isChannelsFirst) 4 else 5
+                      return TfliteYoloDetector(
+                          interpreter, inputSize, isUint8,
+                          isChannelsFirst, channels, numAnchors, classStart, shape
+                      )
                   }
               }
 
               fun detect(bitmap: Bitmap, confidenceThreshold: Float): List<AimTarget> {
-                  val letterboxed = letterbox(bitmap, inputSize)
-                  val input = if (isUint8) {
+                  val origW = bitmap.width
+                  val origH = bitmap.height
+                  val lb = computeLetterbox(origW, origH, inputSize)
+                  val letterboxed = letterbox(bitmap, inputSize, lb)
+                  val inputBuf = buildInputBuffer(letterboxed)
+
+                  val out = Array(1) { Array(outputShape[1]) { FloatArray(outputShape[2]) } }
+                  interpreter.run(inputBuf, out)
+
+                  val raw = ArrayList<AimTarget>()
+                  for (i in 0 until numAnchors) {
+                      var bestScore = 0f
+                      var bestClass = -1
+                      for (c in classStart until channels) {
+                          val s = get(out, i, c)
+                          if (s > bestScore) {
+                              bestScore = s
+                              bestClass = c - classStart
+                          }
+                      }
+                      if (bestScore < 0.01f || bestClass < 0) continue
+
+                      val obj = if (!isChannelsFirst) get(out, i, 4) else 1f
+                      val confidence = bestScore * obj
+                      if (confidence < confidenceThreshold) continue
+
+                      val cx = get(out, i, 0)
+                      val cy = get(out, i, 1)
+                      val w = get(out, i, 2)
+                      val h = get(out, i, 3)
+
+                      val bx = (cx - lb.padX) / lb.scale
+                      val by = (cy - lb.padY) / lb.scale
+                      val bw = w / lb.scale
+                      val bh = h / lb.scale
+
+                      raw.add(
+                          AimTarget(
+                              x = bx - bw / 2f,
+                              y = by - bh / 2f,
+                              width = bw,
+                              height = bh,
+                              confidence = confidence,
+                              classId = bestClass
+                          )
+                      )
+                  }
+                  return nms(raw, 0.45f)
+              }
+
+              private fun get(out: Array<Array<FloatArray>>, anchor: Int, channel: Int): Float {
+                  return if (isChannelsFirst) out[0][channel][anchor] else out[0][anchor][channel]
+              }
+
+              private data class LetterboxInfo(
+                  val scale: Float,
+                  val padX: Float,
+                  val padY: Float,
+                  val newW: Int,
+                  val newH: Int
+              )
+
+              private fun computeLetterbox(srcW: Int, srcH: Int, dstSize: Int): LetterboxInfo {
+                  val scale = min(dstSize.toFloat() / srcW, dstSize.toFloat() / srcH)
+                  val newW = (srcW * scale).toInt()
+                  val newH = (srcH * scale).toInt()
+                  val padX = (dstSize - newW) / 2f
+                  val padY = (dstSize - newH) / 2f
+                  return LetterboxInfo(scale, padX, padY, newW, newH)
+              }
+
+              private fun letterbox(bitmap: Bitmap, size: Int, lb: LetterboxInfo): Bitmap {
+                  val result = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+                  val canvas = Canvas(result)
+                  canvas.drawColor(Color.rgb(114, 114, 114))
+                  val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+                  canvas.drawBitmap(
+                      bitmap, null,
+                      RectF(lb.padX, lb.padY, lb.padX + lb.newW, lb.padY + lb.newH),
+                      paint
+                  )
+                  return result
+              }
+
+              private fun buildInputBuffer(letterboxed: Bitmap): ByteBuffer {
+                  val pixels = IntArray(inputSize * inputSize)
+                  letterboxed.getPixels(pixels, 0, inputSize, 0, 0, inputSize, inputSize)
+                  return if (isUint8) {
                       ByteBuffer.allocateDirect(inputSize * inputSize * 3)
                           .order(ByteOrder.nativeOrder()).also { buf ->
-                              val pixels = IntArray(inputSize * inputSize)
-                              letterboxed.getPixels(pixels, 0, inputSize, 0, 0, inputSize, inputSize)
                               for (p in pixels) {
                                   buf.put((p shr 16 and 0xFF).toByte())
                                   buf.put((p shr 8 and 0xFF).toByte())
@@ -569,8 +886,6 @@ jobs:
                   } else {
                       ByteBuffer.allocateDirect(inputSize * inputSize * 3 * 4)
                           .order(ByteOrder.nativeOrder()).also { buf ->
-                              val pixels = IntArray(inputSize * inputSize)
-                              letterboxed.getPixels(pixels, 0, inputSize, 0, 0, inputSize, inputSize)
                               for (p in pixels) {
                                   buf.putFloat((p shr 16 and 0xFF) / 255f)
                                   buf.putFloat((p shr 8 and 0xFF) / 255f)
@@ -579,56 +894,6 @@ jobs:
                               buf.rewind()
                           }
                   }
-                  val output = Array(1) { Array(channels) { FloatArray(numAnchors) } }
-                  interpreter.run(input, output)
-
-                  val raw = ArrayList<AimTarget>()
-                  val out = output[0]
-                  val scaleX = bitmap.width.toFloat() / inputSize
-                  val scaleY = bitmap.height.toFloat() / inputSize
-                  for (i in 0 until numAnchors) {
-                      var bestClass = -1
-                      var bestScore = 0f
-                      for (c in 4 until channels) {
-                          val s = out[c][i]
-                          if (s > bestScore) {
-                              bestScore = s
-                              bestClass = c - 4
-                          }
-                      }
-                      if (bestScore < confidenceThreshold || bestClass < 0) continue
-                      val cx = out[0][i]
-                      val cy = out[1][i]
-                      val w = out[2][i]
-                      val h = out[3][i]
-                      val x = (cx - w / 2f) * inputSize * scaleX
-                      val y = (cy - h / 2f) * inputSize * scaleY
-                      val sw = w * inputSize * scaleX
-                      val sh = h * inputSize * scaleY
-                      raw.add(
-                          AimTarget(
-                              x = x, y = y, width = sw, height = sh,
-                              confidence = bestScore, classId = bestClass
-                          )
-                      )
-                  }
-                  return nms(raw, 0.45f)
-              }
-
-              private fun letterbox(bitmap: Bitmap, size: Int): Bitmap {
-                  val result = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-                  val canvas = Canvas(result)
-                  canvas.drawColor(Color.rgb(114, 114, 114))
-                  val bw = bitmap.width.toFloat()
-                  val bh = bitmap.height.toFloat()
-                  val scale = min(size / bw, size / bh)
-                  val nw = bw * scale
-                  val nh = bh * scale
-                  val left = (size - nw) / 2f
-                  val top = (size - nh) / 2f
-                  val paint = Paint(Paint.FILTER_BITMAP_FLAG)
-                  canvas.drawBitmap(bitmap, null, RectF(left, top, left + nw, top + nh), paint)
-                  return result
               }
 
               private fun nms(targets: List<AimTarget>, iouThreshold: Float): List<AimTarget> {
@@ -678,7 +943,11 @@ jobs:
                   @Volatile
                   var isReady: Boolean = false
                       private set
+
+                  private const val TAP_COOLDOWN_MS = 50L
               }
+
+              @Volatile private var lastTapMs: Long = 0L
 
               override fun onServiceConnected() {
                   super.onServiceConnected()
@@ -686,11 +955,8 @@ jobs:
                   isReady = true
               }
 
-              override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-              }
-
-              override fun onInterrupt() {
-              }
+              override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+              override fun onInterrupt() {}
 
               override fun onDestroy() {
                   instance = null
@@ -712,6 +978,9 @@ jobs:
               }
 
               fun tap(x: Float, y: Float): Boolean {
+                  val now = System.currentTimeMillis()
+                  if (now - lastTapMs < TAP_COOLDOWN_MS) return false
+                  lastTapMs = now
                   return try {
                       val path = Path()
                       path.moveTo(x, y)
@@ -721,6 +990,10 @@ jobs:
                   } catch (_: Throwable) {
                       false
                   }
+              }
+
+              fun resetCooldown() {
+                  lastTapMs = 0L
               }
           }
           EOF
@@ -924,8 +1197,12 @@ jobs:
           import android.view.SurfaceView
           import android.view.WindowManager
           import com.aimpulse.aim.AimController
+          import com.aimpulse.aim.FrameScheduler
           import com.aimpulse.data.Settings
           import com.aimpulse.data.SettingsRepository
+          import com.aimpulse.data.TargetLock
+          import com.aimpulse.data.TargetTracker
+          import com.aimpulse.data.TrackedTarget
           import com.aimpulse.detection.AimTarget
           import com.aimpulse.detection.TfliteYoloDetector
           import com.aimpulse.input.TouchService
@@ -937,6 +1214,7 @@ jobs:
           import kotlinx.coroutines.launch
           import java.io.File
           import java.nio.ByteBuffer
+          import kotlin.math.abs
           import kotlin.math.hypot
 
           class OverlayService : Service() {
@@ -957,13 +1235,22 @@ jobs:
               @Volatile private var currentSettings: Settings = Settings()
               @Volatile private var detector: TfliteYoloDetector? = null
               @Volatile private var currentTargets: List<AimTarget> = emptyList()
+              @Volatile private var trackedTargets: List<TrackedTarget> = emptyList()
               @Volatile private var lastFrameW: Int = 0
               @Volatile private var lastFrameH: Int = 0
 
+              private val tracker = TargetTracker()
+              private val lock = TargetLock()
+              private val scheduler = FrameScheduler()
               private val aimController = AimController()
               private val mainHandler = Handler(Looper.getMainLooper())
               private var aiming = false
               private var lastFireTime = 0L
+              @Volatile private var busy = false
+
+              @Volatile private var fpsCounter = 0
+              @Volatile private var fpsValue = 0
+              @Volatile private var lastFpsCalcMs = 0L
 
               private val boxPaint = Paint().apply {
                   color = Color.GREEN
@@ -971,10 +1258,27 @@ jobs:
                   strokeWidth = 4f
                   isAntiAlias = true
               }
+              private val boxLockedPaint = Paint().apply {
+                  color = Color.YELLOW
+                  style = Paint.Style.STROKE
+                  strokeWidth = 5f
+                  isAntiAlias = true
+              }
               private val crossPaint = Paint().apply {
                   color = Color.RED
                   style = Paint.Style.STROKE
                   strokeWidth = 4f
+                  isAntiAlias = true
+              }
+              private val telemetryPaint = Paint().apply {
+                  color = Color.CYAN
+                  textSize = 28f
+                  isAntiAlias = true
+              }
+              private val trailPaint = Paint().apply {
+                  color = Color.argb(120, 0, 255, 0)
+                  style = Paint.Style.STROKE
+                  strokeWidth = 2f
                   isAntiAlias = true
               }
 
@@ -1044,15 +1348,9 @@ jobs:
                   )
                   params.gravity = Gravity.TOP or Gravity.START
                   view.holder.addCallback(object : SurfaceHolder.Callback {
-                      override fun surfaceCreated(h: SurfaceHolder) {
-                          surfaceHolder = h
-                      }
-                      override fun surfaceChanged(h: SurfaceHolder, format: Int, width: Int, height: Int) {
-                          surfaceHolder = h
-                      }
-                      override fun surfaceDestroyed(h: SurfaceHolder) {
-                          surfaceHolder = null
-                      }
+                      override fun surfaceCreated(h: SurfaceHolder) { surfaceHolder = h }
+                      override fun surfaceChanged(h: SurfaceHolder, f: Int, w: Int, ht: Int) { surfaceHolder = h }
+                      override fun surfaceDestroyed(h: SurfaceHolder) { surfaceHolder = null }
                   })
                   try {
                       windowManager.addView(view, params)
@@ -1078,7 +1376,10 @@ jobs:
                               aiming = false
                               mainHandler.removeCallbacks(aimRunnable)
                               aimController.reset()
+                              tracker.reset()
+                              lock.unlock()
                               currentTargets = emptyList()
+                              trackedTargets = emptyList()
                           }
                       }
                   }
@@ -1095,6 +1396,10 @@ jobs:
                   val s = currentSettings
                   if (!s.enabled) return
                   val det = detector ?: return
+                  val nowNs = System.nanoTime()
+                  if (!scheduler.shouldProcess(nowNs)) return
+                  if (busy) return
+                  busy = true
 
                   lastFrameW = w
                   lastFrameH = h
@@ -1108,12 +1413,23 @@ jobs:
                       if (bw != w) Bitmap.createBitmap(bmp, 0, 0, w, h) else bmp
                   } catch (_: Throwable) {
                       null
-                  } ?: return
+                  }
+                  if (bitmap == null) {
+                      busy = false
+                      return
+                  }
 
                   detectorScope.launch {
+                      scheduler.markStart(nowNs)
                       try {
-                          currentTargets = det.detect(bitmap, s.confidence)
+                          val dets = det.detect(bitmap, s.confidence)
+                          currentTargets = dets
+                          trackedTargets = tracker.update(dets, System.nanoTime())
                       } catch (_: Throwable) {
+                      } finally {
+                          try { bitmap.recycle() } catch (_: Throwable) {}
+                          scheduler.markEnd(System.nanoTime())
+                          busy = false
                       }
                   }
               }
@@ -1138,9 +1454,18 @@ jobs:
                   try {
                       canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
                       val s = currentSettings
+                      val tracks = trackedTargets
+                      val lockedId = lock.lockedId()
+
                       if (s.showBoxes) {
-                          for (t in currentTargets) {
-                              canvas.drawRect(t.x, t.y, t.x + t.width, t.y + t.height, boxPaint)
+                          for (t in tracks) {
+                              val paint = if (t.id == lockedId) boxLockedPaint else boxPaint
+                              canvas.drawRect(t.x, t.y, t.x + t.width, t.y + t.height, paint)
+                              if (t.age > 0 && (abs(t.vx) > 50f || abs(t.vy) > 50f)) {
+                                  val cx = t.x + t.width / 2f
+                                  val cy = t.y + t.height / 2f
+                                  canvas.drawLine(cx, cy, cx + t.vx * 0.05f, cy + t.vy * 0.05f, trailPaint)
+                              }
                           }
                       }
                       if (s.showCrosshair) {
@@ -1150,6 +1475,16 @@ jobs:
                           canvas.drawLine(cx - len, cy, cx + len, cy, crossPaint)
                           canvas.drawLine(cx, cy - len, cx, cy + len, crossPaint)
                       }
+
+                      fpsCounter++
+                      val nowMs = System.currentTimeMillis()
+                      if (nowMs - lastFpsCalcMs >= 1000L) {
+                          fpsValue = fpsCounter
+                          fpsCounter = 0
+                          lastFpsCalcMs = nowMs
+                      }
+                      val telemetry = "FPS:$fpsValue  Inf:${scheduler.lastDurationMs()}ms  T:${tracks.size}  Lock:${if (lockedId >= 0) lockedId else "-"}"
+                      canvas.drawText(telemetry, 24f, 48f, telemetryPaint)
                   } finally {
                       try { holder.unlockCanvasAndPost(canvas) } catch (_: Throwable) {}
                   }
@@ -1163,30 +1498,24 @@ jobs:
                   val cx = lastFrameW / 2f
                   val cy = lastFrameH / 2f
 
-                  val best = currentTargets
-                      .filter { it.confidence >= s.confidence }
-                      .minByOrNull { t ->
-                          val tx = t.x + t.width / 2f
-                          val ty = t.y + t.height / 2f
-                          hypot(tx - cx, ty - cy)
-                      } ?: return
+                  val locked = lock.select(trackedTargets, cx, cy, s.detectionSizePx.toFloat()) ?: return
 
-                  val tx = best.x + best.width / 2f
-                  val ty = if (s.aimAtHead) best.y + best.height * 0.2f else best.y + best.height * 0.5f
-                  val dist = hypot(tx - cx, ty - cy)
-                  if (dist > s.detectionSizePx) return
-
-                  if (s.triggerEnabled && dist < s.triggerThreshold) {
-                      val now = System.currentTimeMillis()
-                      if (now - lastFireTime >= s.fireDelay) {
-                          lastFireTime = now
-                          TouchService.instance?.tap(cx, cy)
+                  if (s.triggerEnabled) {
+                      val tx = locked.x + locked.width / 2f
+                      val ty = if (s.aimAtHead) locked.y + locked.height * 0.2f else locked.y + locked.height * 0.5f
+                      val dist = hypot(tx - cx, ty - cy)
+                      if (dist < s.triggerThreshold) {
+                          val now = System.currentTimeMillis()
+                          if (now - lastFireTime >= s.fireDelay) {
+                              lastFireTime = now
+                              TouchService.instance?.tap(cx, cy)
+                          }
+                          return
                       }
-                      return
                   }
 
                   val delta = aimController.compute(
-                      target = best,
+                      target = locked,
                       crosshairX = cx,
                       crosshairY = cy,
                       nowNs = System.nanoTime(),
@@ -1411,10 +1740,11 @@ jobs:
                   Text(
                       text = "Инструкция: 1) Включите «Специальные возможности» для AimPulse Pro. " +
                               "2) Разрешите «Поверх других приложений». " +
-                              "3) Выберите .tflite модель (YOLOv8). " +
+                              "3) Выберите .tflite модель (YOLOv8 или YOLOv5). " +
                               "4) Нажмите «1. Захват» — дайте разрешение на запись экрана. " +
                               "5) Нажмите «2. Логика» — включите тумблер «Включить ассист». " +
-                              "Откройте игру. Ассист работает локально, без сети и root.",
+                              "Откройте игру. В левом верхнем углу — телеметрия FPS/Inference/Tracks/Lock. " +
+                              "Жёлтая рамка = захваченная цель. Ассист работает локально, без сети и root.",
                       style = MaterialTheme.typography.bodySmall
                   )
                   Spacer(Modifier.height(24.dp))
