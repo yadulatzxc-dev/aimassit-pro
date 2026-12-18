@@ -2,7 +2,6 @@ name: Build AimPulse Pro APK
 on:
   push:
   workflow_dispatch:
-
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -13,23 +12,29 @@ jobs:
 
       - name: Generate project files
         run: |
-          set -e
           mkdir -p app/src/main/java/com/aimpulse/data
-          mkdir -p app/src/main/java/com/aimpulse/detection
           mkdir -p app/src/main/java/com/aimpulse/aim
+          mkdir -p app/src/main/java/com/aimpulse/detection
           mkdir -p app/src/main/java/com/aimpulse/input
           mkdir -p app/src/main/java/com/aimpulse/service
           mkdir -p app/src/main/java/com/aimpulse/ui
-          mkdir -p app/src/main/res/values
           mkdir -p app/src/main/res/xml
+          mkdir -p app/src/main/res/values
 
           cat > settings.gradle.kts << 'EOF'
           pluginManagement {
-              repositories { google(); mavenCentral(); gradlePluginPortal() }
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
           }
           dependencyResolutionManagement {
               repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
-              repositories { google(); mavenCentral() }
+              repositories {
+                  google()
+                  mavenCentral()
+              }
           }
           rootProject.name = "aimpulse-pro"
           include(":app")
@@ -43,11 +48,11 @@ jobs:
           EOF
 
           cat > gradle.properties << 'EOF'
-          org.gradle.jvmargs=-Xmx2048m
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
           android.useAndroidX=true
-          kotlin.code.style=official
-          android.nonTransitiveRClass=true
           android.suppressUnsupportedCompileSdk=34
+          kotlin.code.style=official
+          org.gradle.daemon=false
           EOF
 
           cat > app/build.gradle.kts << 'EOF'
@@ -65,17 +70,31 @@ jobs:
                   minSdk = 30
                   targetSdk = 34
                   versionCode = 1
-                  versionName = "1.0.0"
+                  versionName = "1.0"
               }
 
-              buildFeatures { compose = true }
-              composeOptions { kotlinCompilerExtensionVersion = "1.5.8" }
+              buildTypes {
+                  release {
+                      isMinifyEnabled = false
+                  }
+              }
 
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
                   targetCompatibility = JavaVersion.VERSION_17
               }
-              kotlinOptions { jvmTarget = "17" }
+
+              kotlinOptions {
+                  jvmTarget = "17"
+              }
+
+              buildFeatures {
+                  compose = true
+              }
+
+              composeOptions {
+                  kotlinCompilerExtensionVersion = "1.5.8"
+              }
 
               packagingOptions {
                   resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
@@ -83,14 +102,15 @@ jobs:
           }
 
           dependencies {
-              implementation("androidx.core:core-ktx:1.12.0")
-              implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.6.2")
-              implementation("androidx.activity:activity-compose:1.8.2")
               implementation(platform("androidx.compose:compose-bom:2023.10.01"))
               implementation("androidx.compose.ui:ui")
               implementation("androidx.compose.ui:ui-graphics")
+              implementation("androidx.compose.ui:ui-tooling-preview")
               implementation("androidx.compose.material3:material3")
               implementation("androidx.compose.material:material-icons-extended")
+              implementation("androidx.activity:activity-compose:1.8.2")
+              implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.6.2")
+              implementation("androidx.core:core-ktx:1.12.0")
               implementation("androidx.datastore:datastore-preferences:1.0.0")
               implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
               implementation("org.tensorflow:tensorflow-lite:2.14.0")
@@ -110,11 +130,15 @@ jobs:
 
               <application
                   android:name=".AimPulseApp"
-                  android:allowBackup="false"
+                  android:allowBackup="true"
                   android:label="@string/app_name"
+                  android:supportsRtl="true"
                   android:theme="@style/Theme.AimPulse">
 
-                  <activity android:name=".MainActivity" android:exported="true">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:theme="@style/Theme.AimPulse">
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN" />
                           <category android:name="android.intent.category.LAUNCHER" />
@@ -123,8 +147,8 @@ jobs:
 
                   <service
                       android:name=".input.TouchService"
-                      android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
-                      android:exported="false">
+                      android:exported="false"
+                      android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
                       <intent-filter>
                           <action android:name="android.accessibilityservice.AccessibilityService" />
                       </intent-filter>
@@ -135,16 +159,16 @@ jobs:
 
                   <service
                       android:name=".service.CaptureService"
-                      android:foregroundServiceType="mediaProjection"
-                      android:exported="false" />
+                      android:exported="false"
+                      android:foregroundServiceType="mediaProjection" />
 
                   <service
                       android:name=".service.OverlayService"
-                      android:foregroundServiceType="specialUse"
-                      android:exported="false">
+                      android:exported="false"
+                      android:foregroundServiceType="specialUse">
                       <property
                           android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                          android:value="floating overlay for aim assist" />
+                          android:value="aimpulse_overlay" />
                   </service>
               </application>
           </manifest>
@@ -158,7 +182,8 @@ jobs:
               android:accessibilityFlags="flagDefault"
               android:canPerformGestures="true"
               android:canRetrieveWindowContent="false"
-              android:notificationTimeout="100" />
+              android:notificationTimeout="100"
+              android:description="@string/app_name" />
           EOF
 
           cat > app/src/main/res/values/strings.xml << 'EOF'
@@ -175,61 +200,103 @@ jobs:
 
           cat > app/src/main/java/com/aimpulse/AimPulseApp.kt << 'EOF'
           package com.aimpulse
+
           import android.app.Application
+
           class AimPulseApp : Application()
           EOF
 
           cat > app/src/main/java/com/aimpulse/data/Settings.kt << 'EOF'
           package com.aimpulse.data
+
           data class Settings(
               val enabled: Boolean = false,
               val aimAtHead: Boolean = true,
-              val strength: Float = 0.45f,
-              val reachPx: Float = 220f,
-              val deadZonePx: Float = 2.5f,
-              val maxSpeedPx: Float = 24f,
+              val strength: Float = 0.5f,
+              val reachPx: Int = 400,
+              val deadZonePx: Int = 8,
+              val maxSpeedPx: Int = 30,
               val prediction: Boolean = true,
-              val predictionStrength: Float = 0.6f,
-              val confidence: Float = 0.5f,
-              val detectionSizePx: Int = 200,
+              val predictionStrength: Float = 0.5f,
+              val confidence: Float = 0.4f,
+              val detectionSizePx: Int = 150,
               val showBoxes: Boolean = true,
               val showCrosshair: Boolean = true,
-              val triggerEnabled: Boolean = false,
-              val triggerThreshold: Float = 0.85f,
+              val triggerEnabled: Boolean = true,
+              val triggerThreshold: Int = 15,
+              val fireDelay: Int = 100,
               val modelPath: String = "",
-              val useGpu: Boolean = true,
-              val visualOnly: Boolean = false,
-              val fireDelay: Float = 0.1f,
+              val useGpu: Boolean = false,
+              val visualOnly: Boolean = false
           )
           EOF
 
           cat > app/src/main/java/com/aimpulse/data/Presets.kt << 'EOF'
           package com.aimpulse.data
-          enum class Preset(val label: String, val settings: Settings) {
-              PUBG("PUBG Mobile", Settings(aimAtHead=true, strength=0.42f, reachPx=200f, deadZonePx=2f, maxSpeedPx=22f, prediction=true, predictionStrength=0.55f, confidence=0.5f, detectionSizePx=200, triggerEnabled=true)),
-              COD("Call of Duty", Settings(aimAtHead=true, strength=0.35f, reachPx=180f, deadZonePx=2f, maxSpeedPx=18f, prediction=true, predictionStrength=0.5f, confidence=0.55f, detectionSizePx=200, triggerEnabled=true)),
-              FREE_FIRE("Free Fire", Settings(aimAtHead=true, strength=0.5f, reachPx=240f, deadZonePx=2f, maxSpeedPx=26f, prediction=true, predictionStrength=0.6f, confidence=0.45f, detectionSizePx=220, triggerEnabled=true)),
-              UNIVERSAL("Универсальный", Settings(aimAtHead=true, strength=0.45f, reachPx=220f, deadZonePx=2.5f, maxSpeedPx=24f, prediction=true, predictionStrength=0.6f, confidence=0.5f, detectionSizePx=200, triggerEnabled=false)),
+
+          enum class Preset(val title: String) {
+              PUBG_MOBILE("PUBG Mobile"),
+              COD_MOBILE("Call of Duty"),
+              FREE_FIRE("Free Fire"),
+              UNIVERSAL("Универсальный");
+
+              fun apply(s: Settings): Settings = when (this) {
+                  PUBG_MOBILE -> s.copy(
+                      aimAtHead = true, strength = 0.6f, reachPx = 420,
+                      deadZonePx = 8, maxSpeedPx = 28, prediction = true,
+                      predictionStrength = 0.55f, confidence = 0.45f,
+                      detectionSizePx = 160, triggerEnabled = true,
+                      triggerThreshold = 14, fireDelay = 90
+                  )
+                  COD_MOBILE -> s.copy(
+                      aimAtHead = true, strength = 0.55f, reachPx = 400,
+                      deadZonePx = 9, maxSpeedPx = 26, prediction = true,
+                      predictionStrength = 0.5f, confidence = 0.45f,
+                      detectionSizePx = 155, triggerEnabled = true,
+                      triggerThreshold = 15, fireDelay = 95
+                  )
+                  FREE_FIRE -> s.copy(
+                      aimAtHead = true, strength = 0.65f, reachPx = 440,
+                      deadZonePx = 7, maxSpeedPx = 30, prediction = true,
+                      predictionStrength = 0.6f, confidence = 0.4f,
+                      detectionSizePx = 150, triggerEnabled = true,
+                      triggerThreshold = 13, fireDelay = 85
+                  )
+                  UNIVERSAL -> s.copy(
+                      aimAtHead = true, strength = 0.5f, reachPx = 400,
+                      deadZonePx = 10, maxSpeedPx = 25, prediction = true,
+                      predictionStrength = 0.5f, confidence = 0.45f,
+                      detectionSizePx = 150, triggerEnabled = true,
+                      triggerThreshold = 15, fireDelay = 100
+                  )
+              }
           }
           EOF
 
           cat > app/src/main/java/com/aimpulse/data/SettingsRepository.kt << 'EOF'
           package com.aimpulse.data
+
           import android.content.Context
-          import androidx.datastore.preferences.core.*
+          import androidx.datastore.preferences.core.booleanPreferencesKey
+          import androidx.datastore.preferences.core.edit
+          import androidx.datastore.preferences.core.floatPreferencesKey
+          import androidx.datastore.preferences.core.intPreferencesKey
+          import androidx.datastore.preferences.core.stringPreferencesKey
           import androidx.datastore.preferences.preferencesDataStore
-          import kotlinx.coroutines.flow.*
+          import kotlinx.coroutines.flow.Flow
+          import kotlinx.coroutines.flow.map
 
-          private val Context.ds by preferencesDataStore("aimpulse_settings")
+          private val Context.dataStore by preferencesDataStore(name = "aimpulse_settings")
 
-          class SettingsRepository(private val ctx: Context) {
+          class SettingsRepository(private val context: Context) {
+
               private object K {
                   val enabled = booleanPreferencesKey("enabled")
                   val aimAtHead = booleanPreferencesKey("aimAtHead")
                   val strength = floatPreferencesKey("strength")
-                  val reachPx = floatPreferencesKey("reachPx")
-                  val deadZonePx = floatPreferencesKey("deadZonePx")
-                  val maxSpeedPx = floatPreferencesKey("maxSpeedPx")
+                  val reachPx = intPreferencesKey("reachPx")
+                  val deadZonePx = intPreferencesKey("deadZonePx")
+                  val maxSpeedPx = intPreferencesKey("maxSpeedPx")
                   val prediction = booleanPreferencesKey("prediction")
                   val predictionStrength = floatPreferencesKey("predictionStrength")
                   val confidence = floatPreferencesKey("confidence")
@@ -237,45 +304,60 @@ jobs:
                   val showBoxes = booleanPreferencesKey("showBoxes")
                   val showCrosshair = booleanPreferencesKey("showCrosshair")
                   val triggerEnabled = booleanPreferencesKey("triggerEnabled")
-                  val triggerThreshold = floatPreferencesKey("triggerThreshold")
+                  val triggerThreshold = intPreferencesKey("triggerThreshold")
+                  val fireDelay = intPreferencesKey("fireDelay")
                   val modelPath = stringPreferencesKey("modelPath")
                   val useGpu = booleanPreferencesKey("useGpu")
                   val visualOnly = booleanPreferencesKey("visualOnly")
-                  val fireDelay = floatPreferencesKey("fireDelay")
               }
 
-              val flow: Flow<Settings> = ctx.ds.data.map { p -> Settings(
-                  enabled = p[K.enabled] ?: false, aimAtHead = p[K.aimAtHead] ?: true,
-                  strength = p[K.strength] ?: 0.45f, reachPx = p[K.reachPx] ?: 220f,
-                  deadZonePx = p[K.deadZonePx] ?: 2.5f, maxSpeedPx = p[K.maxSpeedPx] ?: 24f,
-                  prediction = p[K.prediction] ?: true,
-                  predictionStrength = p[K.predictionStrength] ?: 0.6f,
-                  confidence = p[K.confidence] ?: 0.5f,
-                  detectionSizePx = p[K.detectionSizePx] ?: 200,
-                  showBoxes = p[K.showBoxes] ?: true, showCrosshair = p[K.showCrosshair] ?: true,
-                  triggerEnabled = p[K.triggerEnabled] ?: false,
-                  triggerThreshold = p[K.triggerThreshold] ?: 0.85f,
-                  modelPath = p[K.modelPath] ?: "", useGpu = p[K.useGpu] ?: true,
-                  visualOnly = p[K.visualOnly] ?: false,
-                  fireDelay = p[K.fireDelay] ?: 0.1f,
-              )}
+              private fun read(p: androidx.datastore.preferences.core.Preferences): Settings {
+                  val d = Settings()
+                  return Settings(
+                      enabled = p[K.enabled] ?: d.enabled,
+                      aimAtHead = p[K.aimAtHead] ?: d.aimAtHead,
+                      strength = p[K.strength] ?: d.strength,
+                      reachPx = p[K.reachPx] ?: d.reachPx,
+                      deadZonePx = p[K.deadZonePx] ?: d.deadZonePx,
+                      maxSpeedPx = p[K.maxSpeedPx] ?: d.maxSpeedPx,
+                      prediction = p[K.prediction] ?: d.prediction,
+                      predictionStrength = p[K.predictionStrength] ?: d.predictionStrength,
+                      confidence = p[K.confidence] ?: d.confidence,
+                      detectionSizePx = p[K.detectionSizePx] ?: d.detectionSizePx,
+                      showBoxes = p[K.showBoxes] ?: d.showBoxes,
+                      showCrosshair = p[K.showCrosshair] ?: d.showCrosshair,
+                      triggerEnabled = p[K.triggerEnabled] ?: d.triggerEnabled,
+                      triggerThreshold = p[K.triggerThreshold] ?: d.triggerThreshold,
+                      fireDelay = p[K.fireDelay] ?: d.fireDelay,
+                      modelPath = p[K.modelPath] ?: d.modelPath,
+                      useGpu = p[K.useGpu] ?: d.useGpu,
+                      visualOnly = p[K.visualOnly] ?: d.visualOnly
+                  )
+              }
 
-              suspend fun update(block: (Settings) -> Settings) {
-                  val cur = flow.first(); val next = block(cur)
-                  ctx.ds.edit { p ->
-                      p[K.enabled] = next.enabled; p[K.aimAtHead] = next.aimAtHead
-                      p[K.strength] = next.strength; p[K.reachPx] = next.reachPx
-                      p[K.deadZonePx] = next.deadZonePx; p[K.maxSpeedPx] = next.maxSpeedPx
+              val flow: Flow<Settings> = context.dataStore.data.map { read(it) }
+
+              suspend fun update(transform: (Settings) -> Settings) {
+                  context.dataStore.edit { p ->
+                      val next = transform(read(p))
+                      p[K.enabled] = next.enabled
+                      p[K.aimAtHead] = next.aimAtHead
+                      p[K.strength] = next.strength
+                      p[K.reachPx] = next.reachPx
+                      p[K.deadZonePx] = next.deadZonePx
+                      p[K.maxSpeedPx] = next.maxSpeedPx
                       p[K.prediction] = next.prediction
                       p[K.predictionStrength] = next.predictionStrength
                       p[K.confidence] = next.confidence
                       p[K.detectionSizePx] = next.detectionSizePx
-                      p[K.showBoxes] = next.showBoxes; p[K.showCrosshair] = next.showCrosshair
+                      p[K.showBoxes] = next.showBoxes
+                      p[K.showCrosshair] = next.showCrosshair
                       p[K.triggerEnabled] = next.triggerEnabled
                       p[K.triggerThreshold] = next.triggerThreshold
-                      p[K.modelPath] = next.modelPath; p[K.useGpu] = next.useGpu
-                      p[K.visualOnly] = next.visualOnly
                       p[K.fireDelay] = next.fireDelay
+                      p[K.modelPath] = next.modelPath
+                      p[K.useGpu] = next.useGpu
+                      p[K.visualOnly] = next.visualOnly
                   }
               }
           }
@@ -283,81 +365,154 @@ jobs:
 
           cat > app/src/main/java/com/aimpulse/aim/KalmanFilter1D.kt << 'EOF'
           package com.aimpulse.aim
-          class KalmanFilter1D(private var q: Float = 6f, private var r: Float = 8f) {
-              private var x = 0f; private var v = 0f; private var p = 1f
-              var initialized = false; private set
-              fun update(measured: Float, dt: Float): Float {
-                  if (!initialized) { x = measured; v = 0f; p = 1f; initialized = true; return x }
-                  x += v * dt; p += q * dt
-                  val gain = p / (p + r); val inn = measured - x
-                  x += gain * inn; v += (gain * inn) / dt.coerceAtLeast(0.004f); p *= (1f - gain)
+
+          class KalmanFilter1D(
+              private val q: Float = 6f,
+              private val r: Float = 8f
+          ) {
+              private var x: Float = 0f
+              private var v: Float = 0f
+              private var p00: Float = 1f
+              private var p01: Float = 0f
+              private var p11: Float = 1f
+              private var initialized: Boolean = false
+
+              fun reset() {
+                  initialized = false
+                  x = 0f
+                  v = 0f
+                  p00 = 1f
+                  p01 = 0f
+                  p11 = 1f
+              }
+
+              fun update(measurement: Float, dt: Float): Float {
+                  if (dt <= 0f) return x
+                  if (!initialized) {
+                      x = measurement
+                      v = 0f
+                      initialized = true
+                      return x
+                  }
+                  x += v * dt
+                  val p00p = p00 + 2f * dt * p01 + dt * dt * p11 + q * dt * dt * dt / 3f
+                  val p01p = p01 + dt * p11 + q * dt * dt / 2f
+                  val p11p = p11 + q * dt
+                  val y = measurement - x
+                  val s = p00p + r
+                  val k0 = p00p / s
+                  val k1 = p01p / s
+                  x += k0 * y
+                  v += k1 * y
+                  p00 = (1f - k0) * p00p
+                  p01 = (1f - k0) * p01p
+                  p11 = p11p - k1 * p01p
                   return x
               }
+
               fun velocity(): Float = v
-              fun reset() { initialized = false; x = 0f; v = 0f; p = 1f }
+              fun value(): Float = x
+          }
+          EOF
+
+          cat > app/src/main/java/com/aimpulse/aim/AimController.kt << 'EOF'
+          package com.aimpulse.aim
+
+          import com.aimpulse.detection.AimTarget
+          import kotlin.math.hypot
+          import kotlin.math.pow
+          import kotlin.math.sqrt
+
+          data class AimDelta(val dx: Float, val dy: Float)
+
+          class AimController {
+              private val kx = KalmanFilter1D()
+              private val ky = KalmanFilter1D()
+              private var lastNs: Long = 0L
+
+              fun reset() {
+                  kx.reset()
+                  ky.reset()
+                  lastNs = 0L
+              }
+
+              fun compute(
+                  target: AimTarget,
+                  crosshairX: Float,
+                  crosshairY: Float,
+                  nowNs: Long,
+                  aimAtHead: Boolean,
+                  strength: Float,
+                  reachPx: Int,
+                  deadZonePx: Int,
+                  maxSpeedPx: Int,
+                  prediction: Boolean,
+                  predictionStrength: Float
+              ): AimDelta {
+                  val tx = target.x + target.width / 2f
+                  val ty = if (aimAtHead) target.y + target.height * 0.2f else target.y + target.height * 0.5f
+
+                  val dt = if (lastNs == 0L) 0.016f else ((nowNs - lastNs).coerceAtLeast(0L)) / 1_000_000_000f
+                  lastNs = nowNs
+
+                  var px = kx.update(tx, dt)
+                  var py = ky.update(ty, dt)
+
+                  if (prediction) {
+                      val vx = kx.velocity()
+                      val vy = ky.velocity()
+                      val lookahead = predictionStrength * 0.15f
+                      px += vx * lookahead
+                      py += vy * lookahead
+                  }
+
+                  var dx = px - crosshairX
+                  var dy = py - crosshairY
+                  val dist = hypot(dx, dy)
+
+                  if (dist <= deadZonePx) return AimDelta(0f, 0f)
+                  if (dist > reachPx) {
+                      dx = dx * (reachPx.toFloat() / dist)
+                      dy = dy * (reachPx.toFloat() / dist)
+                  }
+
+                  val norm = (dist / reachPx).coerceIn(0f, 1f)
+                  val curve = (1f - norm.pow(0.75f)) * strength + 0.03f
+                  dx *= curve
+                  dy *= curve
+
+                  val mag = sqrt(dx * dx + dy * dy)
+                  if (mag > maxSpeedPx) {
+                      val s = maxSpeedPx / mag
+                      dx *= s
+                      dy *= s
+                  }
+                  return AimDelta(dx, dy)
+              }
           }
           EOF
 
           cat > app/src/main/java/com/aimpulse/detection/DetectionResult.kt << 'EOF'
           package com.aimpulse.detection
+
           data class AimTarget(
-              val x: Float, val y: Float,
-              val width: Float, val height: Float,
-              val confidence: Float, val classId: Int,
+              val x: Float,
+              val y: Float,
+              val width: Float,
+              val height: Float,
+              val confidence: Float,
+              val classId: Int
           )
-          EOF
-
-          cat > app/src/main/java/com/aimpulse/aim/AimController.kt << 'EOF'
-          package com.aimpulse.aim
-          import com.aimpulse.detection.AimTarget
-          import kotlin.math.hypot
-          import kotlin.math.pow
-
-          data class AimDelta(val dx: Float, val dy: Float)
-
-          class AimController(
-              var strength: Float = 0.45f, var reachPx: Float = 220f,
-              var deadZonePx: Float = 2.5f, var maxSpeedPx: Float = 24f,
-              var prediction: Boolean = true, var predictionStrength: Float = 0.6f,
-              var aimAtHead: Boolean = true,
-          ) {
-              private val kfX = KalmanFilter1D(); private val kfY = KalmanFilter1D()
-              private var lastNs = 0L; private var lastTargetId: Int = -1
-
-              fun reset() { kfX.reset(); kfY.reset(); lastNs = 0L; lastTargetId = -1 }
-
-              fun compute(target: AimTarget, crosshairX: Float, crosshairY: Float, nowNs: Long): AimDelta {
-                  val id = ((target.x.toInt() shl 16) xor target.y.toInt())
-                  if (id != lastTargetId) { reset(); lastTargetId = id }
-                  val dt = if (lastNs == 0L) 0.016f else ((nowNs - lastNs) / 1e9f).coerceIn(0.004f, 0.1f)
-                  lastNs = nowNs
-
-                  val aimY = if (aimAtHead) (target.y - target.height * 0.33f) else target.y
-                  val sx = kfX.update(target.x, dt); val sy = kfY.update(aimY, dt)
-                  var dx = sx - crosshairX; var dy = sy - crosshairY
-
-                  if (prediction && predictionStrength > 0f) {
-                      val vx = kfX.velocity(); val vy = kfY.velocity()
-                      val dist = hypot(dx, dy); val flight = (dist / reachPx).coerceIn(0f, 1f) * 0.15f
-                      dx += vx * flight * predictionStrength; dy += vy * flight * predictionStrength
-                  }
-
-                  val dist = hypot(dx, dy)
-                  if (dist > reachPx || dist < deadZonePx) return AimDelta(0f, 0f)
-
-                  val curve = (1f - (dist / reachPx).pow(0.75f)) * strength + 0.03f
-                  val k = curve.coerceIn(0.02f, 0.95f)
-                  var mx = dx * k; var my = dy * k
-                  val mag = hypot(mx, my)
-                  if (mag > maxSpeedPx) { val s = maxSpeedPx / mag; mx *= s; my *= s }
-                  return AimDelta(mx, my)
-              }
-          }
           EOF
 
           cat > app/src/main/java/com/aimpulse/detection/TfliteYoloDetector.kt << 'EOF'
           package com.aimpulse.detection
+
           import android.graphics.Bitmap
+          import android.graphics.Canvas
+          import android.graphics.Color
+          import android.graphics.Paint
+          import android.graphics.RectF
           import org.tensorflow.lite.DataType
           import org.tensorflow.lite.Interpreter
           import org.tensorflow.lite.gpu.CompatibilityList
@@ -368,232 +523,390 @@ jobs:
           import kotlin.math.max
           import kotlin.math.min
 
-          class TfliteYoloDetector(
-              private val interpreter: Interpreter, private val inputSize: Int = 640,
-              private val isUint8: Boolean = false, private val numAnchors: Int = 8400,
-              var confThreshold: Float = 0.45f, var iouThreshold: Float = 0.45f,
+          class TfliteYoloDetector private constructor(
+              private val interpreter: Interpreter,
+              private val inputSize: Int,
+              private val isUint8: Boolean,
+              private val channels: Int,
+              private val numAnchors: Int
           ) {
-              private data class Raw(val x1: Float, val y1: Float, val x2: Float, val y2: Float, val conf: Float, val cls: Int)
-
-              private val channels = interpreter.getOutputTensor(0).shape()[1]
-              private val inputBuf: ByteBuffer =
-                  ByteBuffer.allocateDirect(4 + inputSize * inputSize * 3 * (if (isUint8) 1 else 4))
-                      .order(ByteOrder.nativeOrder())
-              private val output = Array(1) { Array(channels) { FloatArray(numAnchors) } }
-
-              fun detect(frame: Bitmap): List<AimTarget> {
-                  val scale = preprocess(frame)
-                  interpreter.run(inputBuf, output)
-                  return nms(decode()).map { b ->
-                      AimTarget((b.x1 + b.x2) / 2f * scale, (b.y1 + b.y2) / 2f * scale,
-                          (b.x2 - b.x1) * scale, (b.y2 - b.y1) * scale, b.conf, b.cls)
-                  }
-              }
-
-              private fun preprocess(frame: Bitmap): Float {
-                  val srcW = frame.width; val srcH = frame.height
-                  val scale = min(inputSize.toFloat() / srcW, inputSize.toFloat() / srcH)
-                  val newW = (srcW * scale).toInt(); val newH = (srcH * scale).toInt()
-                  val padX = (inputSize - newW) / 2; val padY = (inputSize - newH) / 2
-
-                  val scaled = Bitmap.createScaledBitmap(frame, newW, newH, true)
-                  val pixels = IntArray(newW * newH)
-                  scaled.getPixels(pixels, 0, newW, 0, 0, newW, newH)
-
-                  inputBuf.rewind()
-                  for (y in 0 until inputSize) for (x in 0 until inputSize) {
-                      val inX = x in padX until (padX + newW); val inY = y in padY until (padY + newH)
-                      val r: Int; val g: Int; val b: Int
-                      if (inX && inY) {
-                          val p = pixels[(y - padY) * newW + (x - padX)]
-                          r = (p shr 16) and 0xff; g = (p shr 8) and 0xff; b = p and 0xff
-                      } else { r = 114; g = 114; b = 114 }
-                      if (isUint8) { inputBuf.put(r.toByte()); inputBuf.put(g.toByte()); inputBuf.put(b.toByte()) }
-                      else { inputBuf.putFloat(r / 255f); inputBuf.putFloat(g / 255f); inputBuf.putFloat(b / 255f) }
-                  }
-                  return 1f / scale
-              }
-
-              private fun decode(): List<Raw> {
-                  val list = ArrayList<Raw>()
-                  for (i in 0 until numAnchors) {
-                      var bestConf = 0f; var bestCls = -1
-                      for (c in 4 until channels) { val v = output[0][c][i]; if (v > bestConf) { bestConf = v; bestCls = c - 4 } }
-                      if (bestConf < confThreshold) continue
-                      val cx = output[0][0][i]; val cy = output[0][1][i]; val w = output[0][2][i]; val h = output[0][3][i]
-                      list.add(Raw(cx - w / 2f, cy - h / 2f, cx + w / 2f, cy + h / 2f, bestConf, bestCls))
-                  }
-                  return list
-              }
-
-              private fun nms(boxes: List<Raw>): List<Raw> {
-                  val s = boxes.sortedByDescending { it.conf }.toMutableList()
-                  val out = ArrayList<Raw>()
-                  while (s.isNotEmpty()) { val b = s.removeAt(0); out.add(b); s.removeAll { iou(b, it) > iouThreshold } }
-                  return out
-              }
-
-              private fun iou(a: Raw, b: Raw): Float {
-                  val ix1 = max(a.x1, b.x1); val iy1 = max(a.y1, b.y1)
-                  val ix2 = min(a.x2, b.x2); val iy2 = min(a.y2, b.y2)
-                  val inter = max(0f, ix2 - ix1) * max(0f, iy2 - iy1)
-                  val ua = (a.x2 - a.x1) * (a.y2 - a.y1) + (b.x2 - b.x1) * (b.y2 - b.y1) - inter
-                  return if (ua <= 0f) 0f else inter / ua
-              }
 
               companion object {
                   fun fromFile(file: File, useGpu: Boolean): TfliteYoloDetector {
-                      val opts = Interpreter.Options().apply {
-                          numThreads = Runtime.getRuntime().availableProcessors()
-                          if (useGpu && CompatibilityList().isDelegateSupportedOnThisDevice) {
-                              addDelegate(GpuDelegate())
+                      val options = Interpreter.Options()
+                      options.setNumThreads(4)
+                      if (useGpu && CompatibilityList().isDelegateSupportedOnThisDevice) {
+                          try {
+                              options.addDelegate(GpuDelegate())
+                          } catch (_: Throwable) {
                           }
                       }
-                      val interp = Interpreter(file, opts)
-                      val inTensor = interp.getInputTensor(0)
-                      return TfliteYoloDetector(
-                          interp, inTensor.shape()[1],
-                          inTensor.dataType() == DataType.UINT8,
-                          interp.getOutputTensor(0).shape()[2],
+                      val interpreter = Interpreter(file, options)
+                      val inputTensor = interpreter.getInputTensor(0)
+                      val inputSize = inputTensor.shape()[1]
+                      val isUint8 = inputTensor.dataType() == DataType.UINT8
+                      val outShape = interpreter.getOutputTensor(0).shape()
+                      val channels = outShape[1]
+                      val numAnchors = outShape[2]
+                      return TfliteYoloDetector(interpreter, inputSize, isUint8, channels, numAnchors)
+                  }
+              }
+
+              fun detect(bitmap: Bitmap, confidenceThreshold: Float): List<AimTarget> {
+                  val letterboxed = letterbox(bitmap, inputSize)
+                  val input = if (isUint8) {
+                      ByteBuffer.allocateDirect(inputSize * inputSize * 3)
+                          .order(ByteOrder.nativeOrder()).also { buf ->
+                              val pixels = IntArray(inputSize * inputSize)
+                              letterboxed.getPixels(pixels, 0, inputSize, 0, 0, inputSize, inputSize)
+                              for (p in pixels) {
+                                  buf.put((p shr 16 and 0xFF).toByte())
+                                  buf.put((p shr 8 and 0xFF).toByte())
+                                  buf.put((p and 0xFF).toByte())
+                              }
+                              buf.rewind()
+                          }
+                  } else {
+                      ByteBuffer.allocateDirect(inputSize * inputSize * 3 * 4)
+                          .order(ByteOrder.nativeOrder()).also { buf ->
+                              val pixels = IntArray(inputSize * inputSize)
+                              letterboxed.getPixels(pixels, 0, inputSize, 0, 0, inputSize, inputSize)
+                              for (p in pixels) {
+                                  buf.putFloat((p shr 16 and 0xFF) / 255f)
+                                  buf.putFloat((p shr 8 and 0xFF) / 255f)
+                                  buf.putFloat((p and 0xFF) / 255f)
+                              }
+                              buf.rewind()
+                          }
+                  }
+                  val output = Array(1) { Array(channels) { FloatArray(numAnchors) } }
+                  interpreter.run(input, output)
+
+                  val raw = ArrayList<AimTarget>()
+                  val out = output[0]
+                  val scaleX = bitmap.width.toFloat() / inputSize
+                  val scaleY = bitmap.height.toFloat() / inputSize
+                  for (i in 0 until numAnchors) {
+                      var bestClass = -1
+                      var bestScore = 0f
+                      for (c in 4 until channels) {
+                          val s = out[c][i]
+                          if (s > bestScore) {
+                              bestScore = s
+                              bestClass = c - 4
+                          }
+                      }
+                      if (bestScore < confidenceThreshold || bestClass < 0) continue
+                      val cx = out[0][i]
+                      val cy = out[1][i]
+                      val w = out[2][i]
+                      val h = out[3][i]
+                      val x = (cx - w / 2f) * inputSize * scaleX
+                      val y = (cy - h / 2f) * inputSize * scaleY
+                      val sw = w * inputSize * scaleX
+                      val sh = h * inputSize * scaleY
+                      raw.add(
+                          AimTarget(
+                              x = x, y = y, width = sw, height = sh,
+                              confidence = bestScore, classId = bestClass
+                          )
                       )
                   }
+                  return nms(raw, 0.45f)
+              }
+
+              private fun letterbox(bitmap: Bitmap, size: Int): Bitmap {
+                  val result = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+                  val canvas = Canvas(result)
+                  canvas.drawColor(Color.rgb(114, 114, 114))
+                  val bw = bitmap.width.toFloat()
+                  val bh = bitmap.height.toFloat()
+                  val scale = min(size / bw, size / bh)
+                  val nw = bw * scale
+                  val nh = bh * scale
+                  val left = (size - nw) / 2f
+                  val top = (size - nh) / 2f
+                  val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+                  canvas.drawBitmap(bitmap, null, RectF(left, top, left + nw, top + nh), paint)
+                  return result
+              }
+
+              private fun nms(targets: List<AimTarget>, iouThreshold: Float): List<AimTarget> {
+                  val sorted = targets.sortedByDescending { it.confidence }.toMutableList()
+                  val keep = ArrayList<AimTarget>()
+                  while (sorted.isNotEmpty()) {
+                      val first = sorted.removeAt(0)
+                      keep.add(first)
+                      sorted.removeAll { iou(first, it) > iouThreshold }
+                  }
+                  return keep
+              }
+
+              private fun iou(a: AimTarget, b: AimTarget): Float {
+                  val x1 = max(a.x, b.x)
+                  val y1 = max(a.y, b.y)
+                  val x2 = min(a.x + a.width, b.x + b.width)
+                  val y2 = min(a.y + a.height, b.y + b.height)
+                  val interW = max(0f, x2 - x1)
+                  val interH = max(0f, y2 - y1)
+                  val inter = interW * interH
+                  val ua = a.width * a.height + b.width * b.height - inter
+                  return if (ua <= 0f) 0f else inter / ua
+              }
+
+              fun close() {
+                  try { interpreter.close() } catch (_: Throwable) {}
               }
           }
           EOF
 
           cat > app/src/main/java/com/aimpulse/input/TouchService.kt << 'EOF'
           package com.aimpulse.input
+
           import android.accessibilityservice.AccessibilityService
           import android.accessibilityservice.GestureDescription
           import android.graphics.Path
           import android.view.accessibility.AccessibilityEvent
 
           class TouchService : AccessibilityService() {
-              companion object {
-                  @Volatile var instance: TouchService? = null
-                  @Volatile var isReady: Boolean = false
-                  fun drag(fromX: Float, fromY: Float, toX: Float, toY: Float, durationMs: Long = 12): Boolean {
-                      val s = instance ?: return false
-                      return s.doDrag(fromX, fromY, toX, toY, durationMs)
-                  }
-                  fun tap(x: Float, y: Float): Boolean {
-                      val s = instance ?: return false
-                      return s.doTap(x, y)
-                  }
-              }
-              override fun onServiceConnected() { super.onServiceConnected(); instance = this; isReady = true }
-              override fun onDestroy() { super.onDestroy(); instance = null; isReady = false }
-              override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
-              override fun onInterrupt() {}
 
-              private fun doDrag(fx: Float, fy: Float, tx: Float, ty: Float, ms: Long): Boolean {
-                  val path = Path().apply { moveTo(fx, fy); lineTo(tx, ty) }
-                  val stroke = GestureDescription.StrokeDescription(path, 0, ms.coerceAtLeast(1))
-                  val g = GestureDescription.Builder().addStroke(stroke).build()
-                  return dispatchGesture(g, null, null)
+              companion object {
+                  @Volatile
+                  var instance: TouchService? = null
+                      private set
+
+                  @Volatile
+                  var isReady: Boolean = false
+                      private set
               }
-              private fun doTap(x: Float, y: Float): Boolean {
-                  val path = Path().apply { moveTo(x, y) }
-                  val stroke = GestureDescription.StrokeDescription(path, 0, 40)
-                  val g = GestureDescription.Builder().addStroke(stroke).build()
-                  return dispatchGesture(g, null, null)
+
+              override fun onServiceConnected() {
+                  super.onServiceConnected()
+                  instance = this
+                  isReady = true
+              }
+
+              override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+              }
+
+              override fun onInterrupt() {
+              }
+
+              override fun onDestroy() {
+                  instance = null
+                  isReady = false
+                  super.onDestroy()
+              }
+
+              fun drag(fromX: Float, fromY: Float, toX: Float, toY: Float, durationMs: Long = 12L): Boolean {
+                  return try {
+                      val path = Path()
+                      path.moveTo(fromX, fromY)
+                      path.lineTo(toX, toY)
+                      val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs)
+                      val gesture = GestureDescription.Builder().addStroke(stroke).build()
+                      dispatchGesture(gesture, null, null)
+                  } catch (_: Throwable) {
+                      false
+                  }
+              }
+
+              fun tap(x: Float, y: Float): Boolean {
+                  return try {
+                      val path = Path()
+                      path.moveTo(x, y)
+                      val stroke = GestureDescription.StrokeDescription(path, 0L, 40L)
+                      val gesture = GestureDescription.Builder().addStroke(stroke).build()
+                      dispatchGesture(gesture, null, null)
+                  } catch (_: Throwable) {
+                      false
+                  }
               }
           }
           EOF
 
           cat > app/src/main/java/com/aimpulse/service/CaptureService.kt << 'EOF'
           package com.aimpulse.service
-          import android.app.*
-          import android.content.*
+
+          import android.app.Notification
+          import android.app.NotificationChannel
+          import android.app.NotificationManager
+          import android.app.Service
+          import android.content.Context
+          import android.content.Intent
           import android.content.pm.ServiceInfo
-          import android.graphics.*
-          import android.hardware.display.*
-          import android.media.*
-          import android.media.projection.*
-          import android.os.*
+          import android.graphics.PixelFormat
+          import android.hardware.display.DisplayManager
+          import android.hardware.display.VirtualDisplay
+          import android.media.Image
+          import android.media.ImageReader
+          import android.media.projection.MediaProjection
+          import android.media.projection.MediaProjectionManager
+          import android.os.Build
+          import android.os.Handler
+          import android.os.HandlerThread
+          import android.os.IBinder
+          import android.os.Looper
           import android.util.DisplayMetrics
           import android.view.WindowManager
+          import java.nio.ByteBuffer
 
           class CaptureService : Service() {
+
               companion object {
-                  const val EXTRA_CODE = "code"; const val EXTRA_DATA = "data"
-                  const val ACTION_STOP = "com.aimpulse.STOP_CAPTURE"; const val CH_ID = "capture"
-                  @Volatile var isRunning: Boolean = false
-                  @Volatile var frameCallback: ((Bitmap) -> Unit)? = null
+                  const val ACTION_START = "com.aimpulse.CAPTURE_START"
+                  const val ACTION_STOP = "com.aimpulse.CAPTURE_STOP"
+                  const val EXTRA_CODE = "code"
+                  const val EXTRA_DATA = "data"
+                  const val CHANNEL_ID = "aimpulse_capture"
+                  const val NOTIFICATION_ID = 1001
+
+                  @Volatile
+                  var frameCallback: ((Int, Int, ByteBuffer, Int, Int) -> Unit)? = null
+
                   fun start(ctx: Context, code: Int, data: Intent) {
-                      val i = Intent(ctx, CaptureService::class.java).putExtra(EXTRA_CODE, code).putExtra(EXTRA_DATA, data)
-                      ctx.startForegroundService(i)
+                      val i = Intent(ctx, CaptureService::class.java).apply {
+                          action = ACTION_START
+                          putExtra(EXTRA_CODE, code)
+                          putExtra(EXTRA_DATA, data)
+                      }
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                          ctx.startForegroundService(i)
+                      } else {
+                          ctx.startService(i)
+                      }
                   }
+
                   fun stop(ctx: Context) {
                       ctx.startService(Intent(ctx, CaptureService::class.java).apply { action = ACTION_STOP })
                   }
               }
 
-              private var projection: MediaProjection? = null
-              private var vd: VirtualDisplay? = null
-              private var reader: ImageReader? = null
-              private var w = 0; private var h = 0; private var dpi = 0
+              private var mediaProjection: MediaProjection? = null
+              private var virtualDisplay: VirtualDisplay? = null
+              private var imageReader: ImageReader? = null
+              private var handlerThread: HandlerThread? = null
+              private var handler: Handler? = null
 
-              override fun onBind(i: Intent?): IBinder? = null
-
-              override fun onCreate() {
-                  super.onCreate()
-                  getSystemService(NotificationManager::class.java).createNotificationChannel(
-                      NotificationChannel(CH_ID, "AimPulse", NotificationManager.IMPORTANCE_LOW)
-                  )
+              private val projectionCallback = object : MediaProjection.Callback() {
+                  override fun onStop() {
+                      cleanup()
+                      stopSelf()
+                  }
               }
 
-              override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-                  if (intent?.action == ACTION_STOP) { stopSelf(); return START_NOT_STICKY }
+              override fun onBind(intent: Intent?): IBinder? = null
 
-                  val notif = Notification.Builder(this, CH_ID)
+              override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+                  when (intent?.action) {
+                      ACTION_START -> {
+                          startForegroundCompat()
+                          val code = intent.getIntExtra(EXTRA_CODE, -1)
+                          @Suppress("DEPRECATION")
+                          val data = intent.getParcelableExtra<Intent>(EXTRA_DATA)
+                          if (code >= 0 && data != null) startCapture(code, data)
+                      }
+                      ACTION_STOP -> {
+                          cleanup()
+                          stopSelf()
+                      }
+                  }
+                  return START_STICKY
+              }
+
+              private fun startForegroundCompat() {
+                  val nm = getSystemService(NotificationManager::class.java)
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                      if (nm.getNotificationChannel(CHANNEL_ID) == null) {
+                          nm.createNotificationChannel(
+                              NotificationChannel(
+                                  CHANNEL_ID, "AimPulse Capture",
+                                  NotificationManager.IMPORTANCE_LOW
+                              )
+                          )
+                      }
+                  }
+                  val notif: Notification = Notification.Builder(this, CHANNEL_ID)
                       .setContentTitle("AimPulse Pro")
                       .setContentText("Захват экрана активен")
                       .setSmallIcon(android.R.drawable.ic_menu_camera)
                       .build()
-                  startForeground(1001, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                      startForeground(NOTIFICATION_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+                  } else {
+                      startForeground(NOTIFICATION_ID, notif)
+                  }
+              }
 
-                  val code = intent?.getIntExtra(EXTRA_CODE, -1) ?: -1
-                  @Suppress("DEPRECATION") val data = intent?.getParcelableExtra<Intent>(EXTRA_DATA) ?: return START_NOT_STICKY
-                  if (code < 0) return START_NOT_STICKY
+              private fun startCapture(code: Int, data: Intent) {
+                  val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                  mediaProjection = mpm.getMediaProjection(code, data)
+                  mediaProjection?.registerCallback(projectionCallback, Handler(Looper.getMainLooper()))
 
-                  val wm = getSystemService(WindowManager::class.java)
+                  val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
                   val dm = DisplayMetrics()
-                  @Suppress("DEPRECATION") wm.defaultDisplay.getRealMetrics(dm)
-                  w = dm.widthPixels; h = dm.heightPixels; dpi = dm.densityDpi
+                  @Suppress("DEPRECATION")
+                  wm.defaultDisplay.getRealMetrics(dm)
+                  val w = dm.widthPixels
+                  val h = dm.heightPixels
+                  val dpi = dm.densityDpi
 
-                  val mpm = getSystemService(MediaProjectionManager::class.java)
-                  projection = mpm.getMediaProjection(code, data)
-                  reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2)
-                  vd = projection?.createVirtualDisplay("AimPulseCapture", w, h, dpi,
-                      DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader?.surface, null, null)
-                  isRunning = true
+                  handlerThread = HandlerThread("CaptureThread").also { it.start() }
+                  handler = Handler(handlerThread!!.looper)
 
-                  reader?.setOnImageAvailableListener({ r ->
-                      val img = r.acquireLatestImage() ?: return@setOnImageAvailableListener
+                  imageReader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2)
+                  imageReader?.setOnImageAvailableListener({ reader ->
+                      var image: Image? = null
                       try {
-                          val plane = img.planes[0]; val buf = plane.buffer
-                          val ps = plane.pixelStride; val rs = plane.rowStride
-                          val pad = rs - ps * w; val bmpW = w + pad / ps
-                          val bmp = Bitmap.createBitmap(bmpW, h, Bitmap.Config.ARGB_8888)
-                          bmp.copyPixelsFromBuffer(buf)
-                          frameCallback?.invoke(if (bmpW != w) Bitmap.createBitmap(bmp, 0, 0, w, h) else bmp)
-                      } finally { img.close() }
-                  }, null)
+                          image = reader.acquireLatestImage()
+                          if (image != null) {
+                              val plane = image.planes[0]
+                              val buffer = plane.buffer
+                              val pixelStride = plane.pixelStride
+                              val rowStride = plane.rowStride
+                              frameCallback?.invoke(w, h, buffer, rowStride, pixelStride)
+                          }
+                      } catch (_: Throwable) {
+                      } finally {
+                          try { image?.close() } catch (_: Throwable) {}
+                      }
+                  }, handler)
 
-                  return START_STICKY
+                  virtualDisplay = mediaProjection?.createVirtualDisplay(
+                      "AimPulseCapture",
+                      w, h, dpi,
+                      DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                      imageReader?.surface, null, handler
+                  )
+              }
+
+              private fun cleanup() {
+                  try { virtualDisplay?.release() } catch (_: Throwable) {}
+                  virtualDisplay = null
+                  try { imageReader?.close() } catch (_: Throwable) {}
+                  imageReader = null
+                  try { mediaProjection?.stop() } catch (_: Throwable) {}
+                  mediaProjection = null
+                  try { handlerThread?.quitSafely() } catch (_: Throwable) {}
+                  handlerThread = null
+                  handler = null
               }
 
               override fun onDestroy() {
-                  super.onDestroy(); isRunning = false; frameCallback = null
-                  reader?.close(); vd?.release(); projection?.stop()
+                  cleanup()
+                  super.onDestroy()
               }
           }
           EOF
 
           cat > app/src/main/java/com/aimpulse/service/OverlayService.kt << 'EOF'
           package com.aimpulse.service
-          import android.app.*
+
+          import android.app.Notification
+          import android.app.NotificationChannel
+          import android.app.NotificationManager
+          import android.app.Service
+          import android.content.Context
           import android.content.Intent
           import android.content.pm.ServiceInfo
           import android.graphics.Bitmap
@@ -601,9 +914,11 @@ jobs:
           import android.graphics.Color
           import android.graphics.Paint
           import android.graphics.PixelFormat
+          import android.graphics.PorterDuff
           import android.os.Build
+          import android.os.Handler
           import android.os.IBinder
-          import android.util.DisplayMetrics
+          import android.os.Looper
           import android.view.Gravity
           import android.view.SurfaceHolder
           import android.view.SurfaceView
@@ -614,405 +929,694 @@ jobs:
           import com.aimpulse.detection.AimTarget
           import com.aimpulse.detection.TfliteYoloDetector
           import com.aimpulse.input.TouchService
-          import kotlinx.coroutines.*
+          import kotlinx.coroutines.CoroutineScope
+          import kotlinx.coroutines.Dispatchers
+          import kotlinx.coroutines.SupervisorJob
+          import kotlinx.coroutines.cancel
           import kotlinx.coroutines.flow.collectLatest
+          import kotlinx.coroutines.launch
           import java.io.File
+          import java.nio.ByteBuffer
           import kotlin.math.hypot
 
           class OverlayService : Service() {
-              private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-              private var screenW = 0; private var screenH = 0
-              private var detector: TfliteYoloDetector? = null
-              private val controller = AimController()
-              private var settings = Settings()
-              private var repo: SettingsRepository? = null
-              private var surfaceView: SurfaceView? = null
-              private var paintBox: Paint? = null
-              private var paintCross: Paint? = null
-              private var lastTargets: List<AimTarget> = emptyList()
 
-              @Volatile private var hasTarget = false
-              @Volatile private var targetX = 0f; @Volatile private var targetY = 0f
-              @Volatile private var lastFrameNs = 0L; @Volatile private var frameBusy = false
+              companion object {
+                  const val CHANNEL_ID = "aimpulse_overlay"
+                  const val NOTIFICATION_ID = 1002
+              }
+
+              private lateinit var windowManager: WindowManager
+              private var surfaceView: SurfaceView? = null
+              private var surfaceHolder: SurfaceHolder? = null
+
+              private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+              private val detectorScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+              private lateinit var repo: SettingsRepository
+              @Volatile private var currentSettings: Settings = Settings()
+              @Volatile private var detector: TfliteYoloDetector? = null
+              @Volatile private var currentTargets: List<AimTarget> = emptyList()
+              @Volatile private var lastFrameW: Int = 0
+              @Volatile private var lastFrameH: Int = 0
+
+              private val aimController = AimController()
+              private val mainHandler = Handler(Looper.getMainLooper())
+              private var aiming = false
+              private var lastFireTime = 0L
+
+              private val boxPaint = Paint().apply {
+                  color = Color.GREEN
+                  style = Paint.Style.STROKE
+                  strokeWidth = 4f
+                  isAntiAlias = true
+              }
+              private val crossPaint = Paint().apply {
+                  color = Color.RED
+                  style = Paint.Style.STROKE
+                  strokeWidth = 4f
+                  isAntiAlias = true
+              }
+
+              private val renderRunnable = object : Runnable {
+                  override fun run() {
+                      drawFrame()
+                      mainHandler.postDelayed(this, 16L)
+                  }
+              }
+
+              private val aimRunnable = object : Runnable {
+                  override fun run() {
+                      stepAim()
+                      mainHandler.postDelayed(this, 12L)
+                  }
+              }
 
               override fun onBind(intent: Intent?): IBinder? = null
 
               override fun onCreate() {
                   super.onCreate()
+                  windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+                  repo = SettingsRepository(applicationContext)
+                  startForegroundCompat()
+                  if (!android.provider.Settings.canDrawOverlays(this)) {
+                      stopSelf()
+                      return
+                  }
+                  setupOverlay()
+                  startCollectors()
+              }
 
+              private fun startForegroundCompat() {
                   val nm = getSystemService(NotificationManager::class.java)
-                  nm.createNotificationChannel(NotificationChannel("ovl", "AimPulse", NotificationManager.IMPORTANCE_LOW))
-                  val notif = Notification.Builder(this, "ovl")
-                      .setContentTitle("AimPulse Pro")
-                      .setContentText("Ассист активен")
-                      .setSmallIcon(android.R.drawable.ic_menu_info_details).build()
-                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
-                      startForeground(1002, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-                  else startForeground(1002, notif)
-
-                  val wm = getSystemService(WindowManager::class.java)
-                  val dm = DisplayMetrics()
-                  @Suppress("DEPRECATION") wm.defaultDisplay.getRealMetrics(dm)
-                  screenW = dm.widthPixels; screenH = dm.heightPixels
-
-                  repo = SettingsRepository(this)
-                  scope.launch {
-                      repo!!.flow.collectLatest { s ->
-                          settings = s
-                          controller.strength = s.strength; controller.reachPx = s.reachPx
-                          controller.deadZonePx = s.deadZonePx; controller.maxSpeedPx = s.maxSpeedPx
-                          controller.prediction = s.prediction; controller.predictionStrength = s.predictionStrength
-                          controller.aimAtHead = s.aimAtHead
-                          detector?.confThreshold = s.confidence
-                          maybeLoadDetector()
-                          updateOverlayVisibility()
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                      if (nm.getNotificationChannel(CHANNEL_ID) == null) {
+                          nm.createNotificationChannel(
+                              NotificationChannel(
+                                  CHANNEL_ID, "AimPulse Overlay",
+                                  NotificationManager.IMPORTANCE_LOW
+                              )
+                          )
                       }
                   }
-                  CaptureService.frameCallback = { bmp -> onFrame(bmp) }
-                  startAimLoop()
-                  setupOverlay()
+                  val notif: Notification = Notification.Builder(this, CHANNEL_ID)
+                      .setContentTitle("AimPulse Pro")
+                      .setContentText("Ассист активен")
+                      .setSmallIcon(android.R.drawable.ic_menu_compass)
+                      .build()
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                      startForeground(NOTIFICATION_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+                  } else {
+                      startForeground(NOTIFICATION_ID, notif)
+                  }
               }
 
               private fun setupOverlay() {
-                  val wm = getSystemService(WindowManager::class.java)
+                  val view = SurfaceView(this)
                   val params = WindowManager.LayoutParams(
                       WindowManager.LayoutParams.MATCH_PARENT,
                       WindowManager.LayoutParams.MATCH_PARENT,
                       WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                              WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                              WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                       PixelFormat.TRANSLUCENT
-                  ).apply { gravity = Gravity.TOP or Gravity.START }
-
-                  surfaceView = SurfaceView(this).apply {
-                      holder.addCallback(object : SurfaceHolder.Callback {
-                          override fun surfaceCreated(holder: SurfaceHolder) {}
-                          override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {}
-                          override fun surfaceDestroyed(holder: SurfaceHolder) {}
-                      })
-                  }
-                  wm.addView(surfaceView, params)
-
-                  paintBox = Paint().apply {
-                      style = Paint.Style.STROKE
-                      strokeWidth = 3f
-                      color = Color.GREEN
-                  }
-                  paintCross = Paint().apply {
-                      style = Paint.Style.STROKE
-                      strokeWidth = 2f
-                      color = Color.RED
-                  }
-              }
-
-              private fun updateOverlayVisibility() {
-                  val sv = surfaceView ?: return
-                  sv.visibility = if (settings.showBoxes || settings.showCrosshair) android.view.View.VISIBLE else android.view.View.GONE
-              }
-
-              private fun drawOverlay() {
-                  val sv = surfaceView ?: return
-                  val holder = sv.holder
-                  if (holder.surface == null || !holder.surface.isValid) return
-                  val canvas = holder.lockCanvas() ?: return
+                  )
+                  params.gravity = Gravity.TOP or Gravity.START
+                  view.holder.addCallback(object : SurfaceHolder.Callback {
+                      override fun surfaceCreated(h: SurfaceHolder) {
+                          surfaceHolder = h
+                      }
+                      override fun surfaceChanged(h: SurfaceHolder, format: Int, width: Int, height: Int) {
+                          surfaceHolder = h
+                      }
+                      override fun surfaceDestroyed(h: SurfaceHolder) {
+                          surfaceHolder = null
+                      }
+                  })
                   try {
-                      canvas.drawColor(Color.TRANSPARENT, android.graphics.PorterDuff.Mode.CLEAR)
+                      windowManager.addView(view, params)
+                      surfaceView = view
+                  } catch (_: Throwable) {
+                      stopSelf()
+                  }
+              }
 
-                      if (settings.showBoxes) {
-                          for (t in lastTargets) {
-                              canvas.drawRect(t.x - t.width/2, t.y - t.height/2, t.x + t.width/2, t.y + t.height/2, paintBox!!)
+              private fun startCollectors() {
+                  scope.launch {
+                      repo.flow.collectLatest { s ->
+                          val modelChanged = s.modelPath != currentSettings.modelPath ||
+                                  s.useGpu != currentSettings.useGpu
+                          currentSettings = s
+                          if (modelChanged) maybeLoadDetector(s)
+                          if (s.enabled) {
+                              if (!aiming) {
+                                  aiming = true
+                                  mainHandler.post(aimRunnable)
+                              }
+                          } else {
+                              aiming = false
+                              mainHandler.removeCallbacks(aimRunnable)
+                              aimController.reset()
+                              currentTargets = emptyList()
                           }
                       }
-                      if (settings.showCrosshair) {
-                          val cx = screenW / 2f; val cy = screenH / 2f
-                          canvas.drawLine(cx - 15, cy, cx + 15, cy, paintCross!!)
-                          canvas.drawLine(cx, cy - 15, cx, cy + 15, paintCross!!)
-                      }
-                  } finally { holder.unlockCanvasAndPost(canvas) }
+                  }
+
+                  CaptureService.frameCallback = { w, h, buffer, rowStride, pixelStride ->
+                      onFrame(w, h, buffer, rowStride, pixelStride)
+                  }
+
+                  mainHandler.post(renderRunnable)
+                  maybeLoadDetector(currentSettings)
               }
 
-              private fun maybeLoadDetector() {
-                  if (detector != null) return
-                  val path = settings.modelPath.ifBlank { File(filesDir, "models/selected.tflite").absolutePath }
+              private fun onFrame(w: Int, h: Int, buffer: ByteBuffer, rowStride: Int, pixelStride: Int) {
+                  val s = currentSettings
+                  if (!s.enabled) return
+                  val det = detector ?: return
+
+                  lastFrameW = w
+                  lastFrameH = h
+
+                  val bitmap = try {
+                      val rowPadding = rowStride - pixelStride * w
+                      val bw = w + rowPadding / pixelStride
+                      val bmp = Bitmap.createBitmap(bw, h, Bitmap.Config.ARGB_8888)
+                      buffer.rewind()
+                      bmp.copyPixelsFromBuffer(buffer)
+                      if (bw != w) Bitmap.createBitmap(bmp, 0, 0, w, h) else bmp
+                  } catch (_: Throwable) {
+                      null
+                  } ?: return
+
+                  detectorScope.launch {
+                      try {
+                          currentTargets = det.detect(bitmap, s.confidence)
+                      } catch (_: Throwable) {
+                      }
+                  }
+              }
+
+              private fun maybeLoadDetector(s: Settings) {
+                  val path = s.modelPath.ifBlank {
+                      File(filesDir, "models/selected.tflite").absolutePath
+                  }
                   val f = File(path)
                   if (!f.exists()) return
-                  try { detector = TfliteYoloDetector.fromFile(f, settings.useGpu) } catch (_: Throwable) {}
+                  try {
+                      detector?.close()
+                      detector = TfliteYoloDetector.fromFile(f, s.useGpu)
+                  } catch (_: Throwable) {
+                      detector = null
+                  }
               }
 
-              private fun onFrame(frame: Bitmap) {
-                  val now = System.nanoTime()
-                  if (now - lastFrameNs < 16_000_000L) return
-                  lastFrameNs = now
-                  if (!settings.enabled) { hasTarget = false; lastTargets = emptyList(); drawOverlay(); return }
-                  if (frameBusy) return
-                  val det = detector ?: return
-                  if (settings.visualOnly) {
-                      hasTarget = false; lastTargets = emptyList(); drawOverlay(); return
-                  }
-                  frameBusy = true
-                  scope.launch {
-                      try {
-                          val targets = det.detect(frame)
-                          val cx = screenW / 2f; val cy = screenH / 2f
-                          var best: AimTarget? = null; var bestD = Float.MAX_VALUE
-                          for (t in targets) {
-                              if (t.confidence < settings.confidence) continue
-                              val d = hypot(t.x - cx, t.y - cy)
-                              if (d > settings.detectionSizePx) continue
-                              if (d < bestD) { bestD = d; best = t }
+              private fun drawFrame() {
+                  val holder = surfaceHolder ?: return
+                  val canvas: Canvas = try { holder.lockCanvas() } catch (_: Throwable) { return } ?: return
+                  try {
+                      canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+                      val s = currentSettings
+                      if (s.showBoxes) {
+                          for (t in currentTargets) {
+                              canvas.drawRect(t.x, t.y, t.x + t.width, t.y + t.height, boxPaint)
                           }
-                          lastTargets = targets
-                          drawOverlay()
-                          if (best != null) { targetX = best.x; targetY = best.y; hasTarget = true }
-                          else hasTarget = false
-                      } finally { frameBusy = false }
+                      }
+                      if (s.showCrosshair) {
+                          val cx = canvas.width / 2f
+                          val cy = canvas.height / 2f
+                          val len = 24f
+                          canvas.drawLine(cx - len, cy, cx + len, cy, crossPaint)
+                          canvas.drawLine(cx, cy - len, cx, cy + len, crossPaint)
+                      }
+                  } finally {
+                      try { holder.unlockCanvasAndPost(canvas) } catch (_: Throwable) {}
                   }
               }
 
-              private fun startAimLoop() {
-                  scope.launch {
-                      while (isActive) {
-                          try {
-                              if (settings.enabled && hasTarget && TouchService.isReady
-                                  && (System.nanoTime() - lastFrameNs) < 200_000_000L) {
-                                  val t = AimTarget(targetX, targetY, 30f, 60f, 1f, 0)
-                                  val d = controller.compute(t, screenW / 2f, screenH / 2f, System.nanoTime())
-                                  if (d.dx != 0f || d.dy != 0f) {
-                                      val cx = screenW / 2f; val cy = screenH / 2f
-                                      TouchService.drag(cx, cy, cx + d.dx, cy + d.dy, 12L)
-                                  }
-                                  if (settings.triggerEnabled && hypot(targetX - screenW/2f, targetY - screenH/2f) < 15f) {
-                                      TouchService.tap(screenW / 2f, screenH / 2f)
-                                      delay((settings.fireDelay * 1000).toLong())
-                                  }
-                              }
-                              delay(12)
-                          } catch (_: Throwable) {}
+              private fun stepAim() {
+                  val s = currentSettings
+                  if (!s.enabled) return
+                  if (s.visualOnly) return
+                  if (lastFrameW == 0 || lastFrameH == 0) return
+                  val cx = lastFrameW / 2f
+                  val cy = lastFrameH / 2f
+
+                  val best = currentTargets
+                      .filter { it.confidence >= s.confidence }
+                      .minByOrNull { t ->
+                          val tx = t.x + t.width / 2f
+                          val ty = t.y + t.height / 2f
+                          hypot(tx - cx, ty - cy)
+                      } ?: return
+
+                  val tx = best.x + best.width / 2f
+                  val ty = if (s.aimAtHead) best.y + best.height * 0.2f else best.y + best.height * 0.5f
+                  val dist = hypot(tx - cx, ty - cy)
+                  if (dist > s.detectionSizePx) return
+
+                  if (s.triggerEnabled && dist < s.triggerThreshold) {
+                      val now = System.currentTimeMillis()
+                      if (now - lastFireTime >= s.fireDelay) {
+                          lastFireTime = now
+                          TouchService.instance?.tap(cx, cy)
                       }
+                      return
                   }
+
+                  val delta = aimController.compute(
+                      target = best,
+                      crosshairX = cx,
+                      crosshairY = cy,
+                      nowNs = System.nanoTime(),
+                      aimAtHead = s.aimAtHead,
+                      strength = s.strength,
+                      reachPx = s.reachPx,
+                      deadZonePx = s.deadZonePx,
+                      maxSpeedPx = s.maxSpeedPx,
+                      prediction = s.prediction,
+                      predictionStrength = s.predictionStrength
+                  )
+                  if (delta.dx == 0f && delta.dy == 0f) return
+                  TouchService.instance?.drag(cx, cy, cx + delta.dx, cy + delta.dy, 12L)
               }
 
               override fun onDestroy() {
-                  super.onDestroy(); scope.cancel(); CaptureService.frameCallback = null
-                  surfaceView?.let { getSystemService(WindowManager::class.java).removeView(it) }
+                  mainHandler.removeCallbacks(renderRunnable)
+                  mainHandler.removeCallbacks(aimRunnable)
+                  CaptureService.frameCallback = null
+                  detector?.close()
+                  detector = null
+                  try { surfaceView?.let { windowManager.removeView(it) } } catch (_: Throwable) {}
+                  surfaceView = null
+                  scope.cancel()
+                  detectorScope.cancel()
+                  super.onDestroy()
               }
           }
           EOF
 
           cat > app/src/main/java/com/aimpulse/ui/SettingsScreen.kt << 'EOF'
           package com.aimpulse.ui
-          import androidx.compose.foundation.layout.*
+
+          import androidx.compose.foundation.layout.Arrangement
+          import androidx.compose.foundation.layout.Column
+          import androidx.compose.foundation.layout.Row
+          import androidx.compose.foundation.layout.Spacer
+          import androidx.compose.foundation.layout.fillMaxSize
+          import androidx.compose.foundation.layout.fillMaxWidth
+          import androidx.compose.foundation.layout.height
+          import androidx.compose.foundation.layout.padding
           import androidx.compose.foundation.rememberScrollState
-          import androidx.compose.foundation.selection.toggleable
           import androidx.compose.foundation.verticalScroll
-          import androidx.compose.material3.*
-          import androidx.compose.runtime.*
+          import androidx.compose.material3.Button
+          import androidx.compose.material3.Card
+          import androidx.compose.material3.MaterialTheme
+          import androidx.compose.material3.OutlinedButton
+          import androidx.compose.material3.Slider
+          import androidx.compose.material3.Switch
+          import androidx.compose.material3.Text
+          import androidx.compose.runtime.Composable
           import androidx.compose.ui.Alignment
           import androidx.compose.ui.Modifier
           import androidx.compose.ui.unit.dp
           import com.aimpulse.data.Preset
           import com.aimpulse.data.Settings
-          import kotlin.math.roundToInt
 
           @Composable
           fun SettingsScreen(
-              settings: Settings, onChange: ((Settings) -> Settings) -> Unit,
-              onStartCapture: () -> Unit, onStopCapture: () -> Unit,
-              onOpenOverlay: () -> Unit, onSelectModel: () -> Unit,
+              settings: Settings,
+              onSettingsChange: ((Settings) -> Settings) -> Unit,
+              onStartCapture: () -> Unit,
+              onStopCapture: () -> Unit,
+              onStartOverlay: () -> Unit,
+              onPickModel: () -> Unit,
+              modelExists: Boolean,
+              accessibilityReady: Boolean,
+              overlayPermissionReady: Boolean,
+              onOpenAccessibility: () -> Unit,
+              onOpenOverlayPermission: () -> Unit
           ) {
-              Column(Modifier.verticalScroll(rememberScrollState())) {
-                  Card(Modifier.fillMaxWidth()) {
-                      Column(Modifier.padding(12.dp)) {
+              Column(
+                  modifier = Modifier
+                      .fillMaxSize()
+                      .verticalScroll(rememberScrollState())
+                      .padding(16.dp),
+                  verticalArrangement = Arrangement.spacedBy(12.dp)
+              ) {
+                  Text(text = "AimPulse Pro", style = MaterialTheme.typography.headlineMedium)
+
+                  Card(modifier = Modifier.fillMaxWidth()) {
+                      Column(
+                          modifier = Modifier.padding(16.dp),
+                          verticalArrangement = Arrangement.spacedBy(8.dp)
+                      ) {
                           Text("Пресеты", style = MaterialTheme.typography.titleMedium)
-                          Spacer(Modifier.height(6.dp))
-                          Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                              Preset.entries.forEach { p ->
-                                  OutlinedButton(onClick = { onChange { p.settings.copy(modelPath = it.modelPath) } }) {
-                                      Text(p.label, style = MaterialTheme.typography.labelSmall)
+                          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                              Preset.entries.take(2).forEach { p ->
+                                  OutlinedButton(onClick = { onSettingsChange { p.apply(it) } }) {
+                                      Text(p.title)
+                                  }
+                              }
+                          }
+                          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                              Preset.entries.drop(2).forEach { p ->
+                                  OutlinedButton(onClick = { onSettingsChange { p.apply(it) } }) {
+                                      Text(p.title)
                                   }
                               }
                           }
                       }
                   }
-                  Spacer(Modifier.height(12.dp))
-                  Card(Modifier.fillMaxWidth()) {
-                      Column(Modifier.padding(12.dp)) {
+
+                  Card(modifier = Modifier.fillMaxWidth()) {
+                      Column(
+                          modifier = Modifier.padding(16.dp),
+                          verticalArrangement = Arrangement.spacedBy(8.dp)
+                      ) {
                           Text("Запуск", style = MaterialTheme.typography.titleMedium)
-                          Spacer(Modifier.height(6.dp))
                           Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                               Button(onClick = onStartCapture) { Text("1. Захват") }
                               OutlinedButton(onClick = onStopCapture) { Text("Стоп") }
                           }
-                          Spacer(Modifier.height(6.dp))
                           Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                              Button(onClick = onOpenOverlay) { Text("2. Логика") }
-                              OutlinedButton(onClick = onSelectModel) { Text("3. Модель") }
+                              Button(onClick = onStartOverlay) { Text("2. Логика") }
+                              OutlinedButton(onClick = onPickModel) { Text("3. Модель") }
+                          }
+                          Text(
+                              text = if (modelExists) "Модель: выбрана" else "Модель: не выбрана",
+                              style = MaterialTheme.typography.bodySmall
+                          )
+                          ToggleRow("Включить ассист", settings.enabled) { v ->
+                              onSettingsChange { it.copy(enabled = v) }
+                          }
+                          ToggleRow("Визуальный режим (без воздействия)", settings.visualOnly) { v ->
+                              onSettingsChange { it.copy(visualOnly = v) }
                           }
                       }
                   }
-                  Spacer(Modifier.height(12.dp))
-                  Card(Modifier.fillMaxWidth()) {
-                      Column(Modifier.padding(12.dp)) {
+
+                  Card(modifier = Modifier.fillMaxWidth()) {
+                      Column(
+                          modifier = Modifier.padding(16.dp),
+                          verticalArrangement = Arrangement.spacedBy(4.dp)
+                      ) {
                           Text("Наведение", style = MaterialTheme.typography.titleMedium)
-                          SwitchRow("Включить ассист", settings.enabled) { v -> onChange { it.copy(enabled = v) } }
-                          SwitchRow("Целиться в голову", settings.aimAtHead) { v -> onChange { it.copy(aimAtHead = v) } }
-                          SwitchRow("Предсказание", settings.prediction) { v -> onChange { it.copy(prediction = v) } }
-                          SliderRow("Сила", settings.strength, 0.05f, 1f) { v -> onChange { it.copy(strength = v) } }
-                          SliderRow("Сила предсказания", settings.predictionStrength, 0f, 1f) { v -> onChange { it.copy(predictionStrength = v) } }
-                          SliderRow("Радиус, px", settings.reachPx, 80f, 400f) { v -> onChange { it.copy(reachPx = v) } }
-                          SliderRow("Мёртвая зона, px", settings.deadZonePx, 0.5f, 10f) { v -> onChange { it.copy(deadZonePx = v) } }
-                          SliderRow("Макс. скорость, px", settings.maxSpeedPx, 5f, 80f) { v -> onChange { it.copy(maxSpeedPx = v) } }
+                          ToggleRow("Целиться в голову", settings.aimAtHead) { v ->
+                              onSettingsChange { it.copy(aimAtHead = v) }
+                          }
+                          ToggleRow("Предсказание движения", settings.prediction) { v ->
+                              onSettingsChange { it.copy(prediction = v) }
+                          }
+                          SliderRow("Сила наведения", settings.strength, 0.05f..1f) { v ->
+                              onSettingsChange { it.copy(strength = v) }
+                          }
+                          SliderRow("Сила предсказания", settings.predictionStrength, 0f..1f) { v ->
+                              onSettingsChange { it.copy(predictionStrength = v) }
+                          }
+                          IntSliderRow("Радиус захвата (px)", settings.reachPx, 100..900, 10) { v ->
+                              onSettingsChange { it.copy(reachPx = v) }
+                          }
+                          IntSliderRow("Мёртвая зона (px)", settings.deadZonePx, 0..40, 1) { v ->
+                              onSettingsChange { it.copy(deadZonePx = v) }
+                          }
+                          IntSliderRow("Макс. скорость (px/такт)", settings.maxSpeedPx, 5..100, 1) { v ->
+                              onSettingsChange { it.copy(maxSpeedPx = v) }
+                          }
                       }
                   }
-                  Spacer(Modifier.height(12.dp))
-                  Card(Modifier.fillMaxWidth()) {
-                      Column(Modifier.padding(12.dp)) {
+
+                  Card(modifier = Modifier.fillMaxWidth()) {
+                      Column(
+                          modifier = Modifier.padding(16.dp),
+                          verticalArrangement = Arrangement.spacedBy(4.dp)
+                      ) {
                           Text("Детектор", style = MaterialTheme.typography.titleMedium)
-                          SliderRow("Уверенность", settings.confidence, 0.1f, 0.95f) { v -> onChange { it.copy(confidence = v) } }
-                          SliderRow("Зона поиска, px", settings.detectionSizePx.toFloat(), 100f, 500f) { v -> onChange { it.copy(detectionSizePx = v.roundToInt()) } }
-                          SwitchRow("GPU-делегат", settings.useGpu) { v -> onChange { it.copy(useGpu = v) } }
-                          SwitchRow("Только визуал", settings.visualOnly) { v -> onChange { it.copy(visualOnly = v) } }
+                          SliderRow("Порог уверенности", settings.confidence, 0.1f..0.9f) { v ->
+                              onSettingsChange { it.copy(confidence = v) }
+                          }
+                          IntSliderRow("Размер зоны детекции (px)", settings.detectionSizePx, 60..500, 10) { v ->
+                              onSettingsChange { it.copy(detectionSizePx = v) }
+                          }
+                          ToggleRow("Использовать GPU", settings.useGpu) { v ->
+                              onSettingsChange { it.copy(useGpu = v) }
+                          }
                       }
                   }
-                  Spacer(Modifier.height(12.dp))
-                  Card(Modifier.fillMaxWidth()) {
-                      Column(Modifier.padding(12.dp)) {
+
+                  Card(modifier = Modifier.fillMaxWidth()) {
+                      Column(
+                          modifier = Modifier.padding(16.dp),
+                          verticalArrangement = Arrangement.spacedBy(4.dp)
+                      ) {
                           Text("ESP и Триггер", style = MaterialTheme.typography.titleMedium)
-                          SwitchRow("Показывать рамки", settings.showBoxes) { v -> onChange { it.copy(showBoxes = v) } }
-                          SwitchRow("Перекрестие", settings.showCrosshair) { v -> onChange { it.copy(showCrosshair = v) } }
-                          SwitchRow("Авто-выстрел", settings.triggerEnabled) { v -> onChange { it.copy(triggerEnabled = v) } }
-                          SliderRow("Порог", settings.triggerThreshold, 0.6f, 0.99f) { v -> onChange { it.copy(triggerThreshold = v) } }
-                          SliderRow("Задержка выстрела", settings.fireDelay, 0.02f, 0.5f) { v -> onChange { it.copy(fireDelay = v) } }
+                          ToggleRow("Рамки целей", settings.showBoxes) { v ->
+                              onSettingsChange { it.copy(showBoxes = v) }
+                          }
+                          ToggleRow("Перекрестие", settings.showCrosshair) { v ->
+                              onSettingsChange { it.copy(showCrosshair = v) }
+                          }
+                          ToggleRow("Авто-триггер", settings.triggerEnabled) { v ->
+                              onSettingsChange { it.copy(triggerEnabled = v) }
+                          }
+                          IntSliderRow("Порог триггера (px)", settings.triggerThreshold, 4..40, 1) { v ->
+                              onSettingsChange { it.copy(triggerThreshold = v) }
+                          }
+                          IntSliderRow("Задержка выстрела (мс)", settings.fireDelay, 30..500, 5) { v ->
+                              onSettingsChange { it.copy(fireDelay = v) }
+                          }
                       }
                   }
+
+                  Card(modifier = Modifier.fillMaxWidth()) {
+                      Column(
+                          modifier = Modifier.padding(16.dp),
+                          verticalArrangement = Arrangement.spacedBy(8.dp)
+                      ) {
+                          Text("Разрешения", style = MaterialTheme.typography.titleMedium)
+                          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                              Button(onClick = onOpenAccessibility, enabled = !accessibilityReady) {
+                                  Text(if (accessibilityReady) "Спец. возможности ✓" else "Спец. возможности")
+                              }
+                          }
+                          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                              Button(onClick = onOpenOverlayPermission, enabled = !overlayPermissionReady) {
+                                  Text(if (overlayPermissionReady) "Поверх окон ✓" else "Поверх окон")
+                              }
+                          }
+                      }
+                  }
+
+                  Text(
+                      text = "Инструкция: 1) Включите «Специальные возможности» для AimPulse Pro. " +
+                              "2) Разрешите «Поверх других приложений». " +
+                              "3) Выберите .tflite модель (YOLOv8). " +
+                              "4) Нажмите «1. Захват» — дайте разрешение на запись экрана. " +
+                              "5) Нажмите «2. Логика» — включите тумблер «Включить ассист». " +
+                              "Откройте игру. Ассист работает локально, без сети и root.",
+                      style = MaterialTheme.typography.bodySmall
+                  )
+                  Spacer(Modifier.height(24.dp))
               }
           }
 
           @Composable
-          private fun SwitchRow(title: String, value: Boolean, onChange: (Boolean) -> Unit) {
+          private fun ToggleRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
               Row(
-                  Modifier.fillMaxWidth().height(48.dp).toggleable(value, onValueChange = onChange),
+                  modifier = Modifier.fillMaxWidth(),
                   verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.SpaceBetween
               ) {
-                  Text(title, Modifier.weight(1f)); Switch(checked = value, onCheckedChange = onChange)
+                  Text(label, modifier = Modifier.weight(1f))
+                  Switch(checked = checked, onCheckedChange = onChange)
               }
           }
 
           @Composable
-          private fun SliderRow(title: String, value: Float, min: Float, max: Float, onChange: (Float) -> Unit) {
+          private fun SliderRow(label: String, value: Float, range: ClosedFloatingPointRange<Float>, onChange: (Float) -> Unit) {
               Column {
-                  Row(Modifier.fillMaxWidth()) { Text(title, Modifier.weight(1f)); Text("%.2f".format(value)) }
-                  Slider(value = value, valueRange = min..max, onValueChange = onChange)
+                  Row(
+                      modifier = Modifier.fillMaxWidth(),
+                      horizontalArrangement = Arrangement.SpaceBetween
+                  ) {
+                      Text(label)
+                      Text("%.2f".format(value))
+                  }
+                  Slider(value = value, onValueChange = onChange, valueRange = range)
+              }
+          }
+
+          @Composable
+          private fun IntSliderRow(label: String, value: Int, range: IntRange, step: Int, onChange: (Int) -> Unit) {
+              Column {
+                  Row(
+                      modifier = Modifier.fillMaxWidth(),
+                      horizontalArrangement = Arrangement.SpaceBetween
+                  ) {
+                      Text(label)
+                      Text(value.toString())
+                  }
+                  Slider(
+                      value = value.toFloat(),
+                      onValueChange = { onChange(it.toInt()) },
+                      valueRange = range.first.toFloat()..range.last.toFloat(),
+                      steps = ((range.last - range.first) / step - 1).coerceAtLeast(0)
+                  )
               }
           }
           EOF
 
           cat > app/src/main/java/com/aimpulse/MainActivity.kt << 'EOF'
           package com.aimpulse
-          import android.app.Activity
+
           import android.content.Intent
-          import android.media.projection.MediaProjectionManager
+          import android.net.Uri
           import android.os.Bundle
-          import androidx.lifecycle.lifecycleScope
-          import android.widget.Toast
+          import android.provider.Settings as AndroidSettings
           import androidx.activity.ComponentActivity
           import androidx.activity.compose.setContent
           import androidx.activity.result.contract.ActivityResultContracts
-          import androidx.compose.foundation.layout.Column
-          import androidx.compose.foundation.layout.fillMaxSize
-          import androidx.compose.foundation.layout.padding
-          import androidx.compose.material3.CircularProgressIndicator
           import androidx.compose.material3.MaterialTheme
-          import androidx.compose.material3.Surface
-          import androidx.compose.runtime.*
-          import androidx.compose.ui.Modifier
-          import androidx.compose.ui.unit.dp
+          import androidx.compose.runtime.collectAsState
+          import androidx.compose.runtime.getValue
+          import androidx.compose.runtime.mutableStateOf
+          import androidx.compose.runtime.remember
+          import androidx.compose.runtime.setValue
+          import androidx.lifecycle.lifecycleScope
+          import com.aimpulse.data.Settings
           import com.aimpulse.data.SettingsRepository
+          import com.aimpulse.input.TouchService
           import com.aimpulse.service.CaptureService
           import com.aimpulse.service.OverlayService
           import com.aimpulse.ui.SettingsScreen
           import kotlinx.coroutines.launch
+          import java.io.File
 
           class MainActivity : ComponentActivity() {
+
               private lateinit var repo: SettingsRepository
-
-              private val projectionLauncher = registerForActivityResult(
-                  ActivityResultContracts.StartActivityForResult()
-              ) { res ->
-                  if (res.resultCode == Activity.RESULT_OK && res.data != null)
-                      CaptureService.start(this, res.resultCode, res.data!!)
-                  else Toast.makeText(this, "Захват отклонён", Toast.LENGTH_SHORT).show()
-              }
-
-              private val modelPicker = registerForActivityResult(
-                  ActivityResultContracts.OpenDocument()
-              ) { uri ->
-                  if (uri != null) {
-                      val dst = java.io.File(filesDir, "models/selected.tflite")
-                      dst.parentFile?.mkdirs()
-                      contentResolver.openInputStream(uri)?.use { inp ->
-                          dst.outputStream().use { out -> inp.copyTo(out) }
-                      }
-                      val path = dst.absolutePath
-                      lifecycleScope.launch { repo.update { it.copy(modelPath = path) } }
-                      runOnUiThread { Toast.makeText(this, "Модель сохранена", Toast.LENGTH_SHORT).show() }
-                  }
-              }
+              private var refreshTick by mutableStateOf(0)
 
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
-                  repo = SettingsRepository(this)
+                  repo = SettingsRepository(applicationContext)
+
+                  val projectionLauncher = registerForActivityResult(
+                      ActivityResultContracts.StartActivityForResult()
+                  ) { result ->
+                      if (result.resultCode == RESULT_OK && result.data != null) {
+                          CaptureService.start(this, result.resultCode, result.data!!)
+                      }
+                  }
+
+                  val modelPicker = registerForActivityResult(
+                      ActivityResultContracts.OpenDocument()
+                  ) { uri: Uri? ->
+                      if (uri != null) copyModel(uri)
+                  }
 
                   setContent {
+                      val settings by repo.flow.collectAsState(initial = Settings())
+                      val tick = refreshTick
+                      val modelExists = remember(tick) { checkModelExists() }
+                      val accessibilityReady = remember(tick) { TouchService.isReady }
+                      val overlayReady = remember(tick) { hasOverlayPermission() }
+
                       MaterialTheme {
-                          val settings by repo.flow.collectAsState(initial = null)
-                          val scope = rememberCoroutineScope()
-                          Surface(modifier = Modifier.fillMaxSize()) {
-                              Column(Modifier.fillMaxSize().padding(16.dp)) {
-                                  if (settings == null) CircularProgressIndicator()
-                                  else SettingsScreen(
-                                      settings = settings!!,
-                                      onChange = { block -> scope.launch { repo.update(block) } },
-                                      onStartCapture = {
-                                          val mpm = getSystemService(MediaProjectionManager::class.java)
-                                          projectionLauncher.launch(mpm.createScreenCaptureIntent())
-                                      },
-                                      onStopCapture = { CaptureService.stop(this@MainActivity) },
-                                      onOpenOverlay = {
-                                          startForegroundService(Intent(this@MainActivity, OverlayService::class.java))
-                                      },
-                                      onSelectModel = { modelPicker.launch(arrayOf("*/*")) },
+                          SettingsScreen(
+                              settings = settings,
+                              onSettingsChange = { transform ->
+                                  lifecycleScope.launch {
+                                      repo.update(transform)
+                                  }
+                              },
+                              onStartCapture = {
+                                  val mpm = getSystemService(MEDIA_PROJECTION_SERVICE)
+                                          as android.media.projection.MediaProjectionManager
+                                  projectionLauncher.launch(mpm.createScreenCaptureIntent())
+                              },
+                              onStopCapture = { CaptureService.stop(this@MainActivity) },
+                              onStartOverlay = {
+                                  startForegroundService(Intent(this@MainActivity, OverlayService::class.java))
+                              },
+                              onPickModel = { modelPicker.launch(arrayOf("*/*")) },
+                              modelExists = modelExists,
+                              accessibilityReady = accessibilityReady,
+                              overlayPermissionReady = overlayReady,
+                              onOpenAccessibility = {
+                                  startActivity(Intent(AndroidSettings.ACTION_ACCESSIBILITY_SETTINGS))
+                              },
+                              onOpenOverlayPermission = {
+                                  startActivity(
+                                      Intent(
+                                          AndroidSettings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                          Uri.parse("package:$packageName")
+                                      )
                                   )
                               }
+                          )
+                      }
+                  }
+              }
+
+              override fun onResume() {
+                  super.onResume()
+                  refreshTick++
+              }
+
+              private fun checkModelExists(): Boolean {
+                  return File(filesDir, "models/selected.tflite").exists()
+              }
+
+              private fun hasOverlayPermission(): Boolean {
+                  return AndroidSettings.canDrawOverlays(this)
+              }
+
+              private fun copyModel(uri: Uri) {
+                  lifecycleScope.launch {
+                      try {
+                          val dir = File(filesDir, "models").apply { mkdirs() }
+                          val dest = File(dir, "selected.tflite")
+                          contentResolver.openInputStream(uri)?.use { input ->
+                              dest.outputStream().use { output -> input.copyTo(output) }
                           }
+                          repo.update { it.copy(modelPath = dest.absolutePath) }
+                          refreshTick++
+                      } catch (_: Throwable) {
                       }
                   }
               }
           }
           EOF
 
-          echo "Files created successfully"
+          find . -name "*.kt" -o -name "*.kts" -o -name "*.xml" | sort
 
-      - uses: actions/setup-java@v5
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
 
-      - uses: android-actions/setup-android@v3
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
         with:
           packages: 'platform-tools'
 
-      - name: Install Android SDK 34
+      - name: Install platform and build-tools
         run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
 
-      - uses: gradle/actions/setup-gradle@v4
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '7.6.4'
           cache-disabled: true
 
-      - name: Build Debug APK
+      - name: Build debug APK
         run: gradle :app:assembleDebug --no-daemon
 
-      - uses: actions/upload-artifact@v5
+      - name: Upload APK
+        uses: actions/upload-artifact@v5
         with:
           name: AimPulse-Pro-debug
           path: app/build/outputs/apk/debug/app-debug.apk
